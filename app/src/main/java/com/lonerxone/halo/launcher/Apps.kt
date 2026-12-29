@@ -295,7 +295,7 @@ object Icons {
         }
     }
 
-    private fun keyOf(app: App, style: Int, size: Int, pack: String) = "${app.key}|$style|$size|$pack|v6"
+    private fun keyOf(app: App, style: Int, size: Int, pack: String) = "${app.key}|$style|$size|$pack|v7"
 
     /**
      * Checks memory cache synchronously; on miss, reads disk cache or renders
@@ -361,7 +361,7 @@ object Icons {
                     if (glyph != null) {
                         glyph.mutate().setTint(Palette.INK)
                         glyph.setTintMode(PorterDuff.Mode.SRC_IN)
-                        return Result(draw(glyph, size, 1.5f))
+                        return Result(centred(draw(glyph, size, 1.48f), size, 0.68f))
                     }
                 }
                 // Any icon as a white symbol.
@@ -392,10 +392,10 @@ object Icons {
         val out = Bitmap.createBitmap(n, b.height, Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(out)
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
-        // Slightly inset so it matches the size of shaped icons.
-        val inset = n * 0.04f
+        // Slightly inset so it matches the optical size of shaped and Liquid Glass icons.
+        val inset = n * 0.03f
         val r = android.graphics.RectF(inset, inset, n - inset, b.height - inset)
-        val rad = r.width() * 0.26f
+        val rad = r.width() * 0.2237f
         c.drawRoundRect(r, rad, rad, p)
         p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
         c.drawBitmap(b, null, r, p)
@@ -748,8 +748,8 @@ object Icons {
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(c, hsv)
         if (hsv[1] < 0.18f) return Palette.INK
-        hsv[1] = hsv[1].coerceIn(0.45f, 0.85f)
-        hsv[2] = hsv[2].coerceAtLeast(0.9f)
+        hsv[1] = hsv[1].coerceIn(0.42f, 0.88f)
+        hsv[2] = hsv[2].coerceAtLeast(0.92f)
         return android.graphics.Color.HSVToColor(hsv)
     }
 

@@ -1302,6 +1302,7 @@ class MonthWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Month") {
     }
 
     init {
+        headerIcon(R.drawable.ic_calendar)
         header.addView(dayPill)
         addView(grid, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6) })
         setOnClickListener { actions.openCalendar() }

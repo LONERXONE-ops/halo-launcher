@@ -32,6 +32,7 @@ object IconPacks {
         val res: Resources,
         val pkg: String,
         val map: Map<String, String>,
+        val pkgFallback: Map<String, String>,
         val backs: List<String>,
         val mask: String?,
         val upon: String?,
@@ -132,6 +133,7 @@ object IconPacks {
             }
         }
         val map = HashMap<String, String>()
+        val pkgFallback = HashMap<String, String>()
         val backs = ArrayList<String>()
         var mask: String? = null
         var upon: String? = null
@@ -144,9 +146,15 @@ object IconPacks {
                         val comp = parser.getAttributeValue(null, "component")
                         val dr = parser.getAttributeValue(null, "drawable")
                         if (comp != null && dr != null) {
-                            // ComponentInfo{pkg/cls} → pkg/cls
-                            val k = comp.substringAfter('{', "").substringBefore('}', "")
-                            if (k.isNotEmpty() && k !in map) map[k] = dr
+                            // ComponentInfo{pkg/cls} -> pkg/cls
+                            val raw = comp.substringAfter('{', "").substringBefore('}', "")
+                            if (raw.isNotEmpty()) {
+                                val pkgPart = raw.substringBefore('/')
+                                val clsPart = raw.substringAfter('/', "")
+                                val k = if (clsPart.startsWith(".")) "$pkgPart/$pkgPart$clsPart" else raw
+                                if (k !in map) map[k] = dr
+                                if (pkgPart.isNotEmpty() && pkgPart !in pkgFallback) pkgFallback[pkgPart] = dr
+                            }
                         }
                     }
                     "iconback" -> for (i in 0 until parser.attributeCount) if (parser.getAttributeName(i).startsWith("img")) backs += parser.getAttributeValue(i)
@@ -157,7 +165,7 @@ object IconPacks {
             }
             ev = parser.next()
         }
-        return Loaded(res, pkg, map, backs, mask, upon, scale)
+        return Loaded(res, pkg, map, pkgFallback, backs, mask, upon, scale)
     }
 
     private fun drawable(l: Loaded, name: String, dpi: Int): Drawable? {
@@ -181,9 +189,9 @@ object IconPacks {
         val dpi = c.resources.displayMetrics.densityDpi
         val key = app.component.packageName + "/" + app.component.className
         l.map[key]?.let { name -> drawable(l, name, dpi)?.let { return it } }
-        // Some packs list the activity with a leading dot or just the package.
-        l.map.entries.firstOrNull { it.key.startsWith(app.component.packageName + "/") }?.let { e ->
-            drawable(l, e.value, dpi)?.let { return it }
+        // O(1) package fallback when the activity name differs.
+        l.pkgFallback[app.component.packageName]?.let { name ->
+            drawable(l, name, dpi)?.let { return it }
         }
         if (l.backs.isEmpty()) return null
         // Not in the pack: the app's icon, scaled, masked and framed the pack's way.
