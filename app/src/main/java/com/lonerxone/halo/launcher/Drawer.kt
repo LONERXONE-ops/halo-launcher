@@ -53,8 +53,8 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
     /** With folders, the list is packed into a grid where folders take 1x1, 2x2 or 4x2. */
     private var entries: List<Entry> = emptyList()
     private var hasFolders = false
-    private lateinit var folderScroll: android.widget.ScrollView
-    private lateinit var span: SpanGrid
+    private val folderScroll: android.widget.ScrollView
+    private val span: SpanGrid
     private var spanKey = ""
 
     private val content: LinearLayout
@@ -964,6 +964,12 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
                     anim?.cancel()
                     setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!dragging) {
+                    tracker?.recycle()
+                    tracker = null
                 }
             }
         }

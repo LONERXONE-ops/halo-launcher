@@ -230,7 +230,7 @@ object HaloLink {
                 if (saveArt && cover != null) {
                     java.io.File(app.cacheDir, "last_cover.png").outputStream().use { cover.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     e.putString("art_for", k)
-                } else if (m.art == null && artSavedFor != k) {
+                } else if (artSavedFor != k) {
                     // A new song with no cover (yet): don't let the old cover stand in for it.
                     e.putString("art_for", "")
                 }
