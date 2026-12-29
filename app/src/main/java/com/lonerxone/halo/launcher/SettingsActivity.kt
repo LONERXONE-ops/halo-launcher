@@ -1253,15 +1253,14 @@ class SettingsActivity : Activity() {
         st.addView(home, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(st, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        // The four looks, two by two
+        // The three looks
         section(col, "Look")
         val about = mapOf(
             Icons.ORIGINAL to "As each app draws it",
             Icons.GLASS to "Colour symbol on glass",
-            Icons.CLEAR to "Frosted white on glass",
             Icons.MONO to "Just the white symbol",
         )
-        val order = listOf(Icons.ORIGINAL, Icons.GLASS, Icons.CLEAR, Icons.MONO)
+        val order = listOf(Icons.ORIGINAL, Icons.GLASS, Icons.MONO)
         for (pair in order.chunked(2)) {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for ((n, i) in pair.withIndex()) {

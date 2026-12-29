@@ -174,9 +174,7 @@ object Icons {
     const val ORIGINAL = 2
     /** Liquid Glass: the app's symbol floating on a pane of glass that bends your background (drawn live). */
     const val GLASS = 5
-    /** Liquid Glass, Clear: the symbol itself is frosted white glass, like iOS 26's Clear icons. */
-    const val CLEAR = 6
-    val NAMES = mapOf(ORIGINAL to "Normal", GLASS to "Liquid Glass", CLEAR to "Clear glass", MONO to "White line")
+    val NAMES = mapOf(ORIGINAL to "Normal", GLASS to "Liquid Glass", MONO to "White line")
 
     /** [glass] = draw a glass tile behind the (transparent) symbol. */
     class Result(val bitmap: Bitmap, val glass: Boolean = false)
@@ -199,7 +197,7 @@ object Icons {
         val p = Prefs.get(ctx)
         if (!p.contains(Prefs.ICON_STYLE)) return if (Glass.enabled(ctx)) GLASS else ORIGINAL
         return when (val v = p.getInt(Prefs.ICON_STYLE, ORIGINAL)) {
-            MONO, GLASS, CLEAR, ORIGINAL -> v
+            MONO, GLASS, ORIGINAL -> v
             else -> ORIGINAL
         }
     }
@@ -322,11 +320,7 @@ object Icons {
             }
             GLASS -> {
                 val glyph = if (packed == null) monoGlyph(ctx, app, own) else null
-                return Result(glassy(symbol(icon, glyph, size, keepColour = true), clear = false), glass = true)
-            }
-            CLEAR -> {
-                val glyph = if (packed == null) monoGlyph(ctx, app, own) else null
-                return Result(glassy(symbol(icon, glyph, size, keepColour = false), clear = true), glass = true)
+                return Result(glassy(symbol(icon, glyph, size, keepColour = true)), glass = true)
             }
             else -> {
                 val badged = if (packed == null) ctx.packageManager.getUserBadgedIcon(icon, app.user) else icon
@@ -450,7 +444,7 @@ object Icons {
                 fill = 0.74f
             }
         }
-        // White line and Clear glass: every symbol white. A busy picture
+        // White line: every symbol white. A busy picture
         // (a photo, a gradient, a full square) has no shape of its own, and
         // whitening it gave a plain white blob. Those are turned into a
         // white engraving of the picture instead: its light and dark parts
@@ -555,28 +549,27 @@ object Icons {
     /**
      * Makes a symbol look like it's made of glass, the way iOS 26 draws its
      * icon layers: a soft shadow under it for depth, light catching its top
-     * edge (a bright sheen fading down), and a slightly darker bottom. For
-     * Clear, the symbol is frosted white glass (a touch see-through).
+     * edge (a bright sheen fading down), and a slightly darker bottom.
      */
-    private fun glassy(sym: Bitmap, clear: Boolean): Bitmap {
+    private fun glassy(sym: Bitmap): Bitmap {
         val n = sym.width
         val out = Bitmap.createBitmap(n, sym.height, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         // Depth: a soft shadow just under the symbol.
         val alpha = sym.extractAlpha()
         val sh = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(if (clear) 70 else 90, 0, 0, 0)
+            color = android.graphics.Color.argb(90, 0, 0, 0)
             maskFilter = android.graphics.BlurMaskFilter(n * 0.035f, android.graphics.BlurMaskFilter.Blur.NORMAL)
         }
         c.drawBitmap(alpha, 0f, n * 0.022f, sh)
         alpha.recycle()
         // The symbol itself in its own layer, so the light only lands on it.
         val layer = c.saveLayer(null, null)
-        c.drawBitmap(sym, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { if (clear) this.alpha = 235 })
+        c.drawBitmap(sym, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
         val light = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             shader = android.graphics.LinearGradient(
                 0f, n * 0.2f, 0f, n * 0.8f,
-                intArrayOf(android.graphics.Color.argb(if (clear) 120 else 95, 255, 255, 255), android.graphics.Color.argb(0, 255, 255, 255), android.graphics.Color.argb(if (clear) 40 else 55, 0, 0, 0)),
+                intArrayOf(android.graphics.Color.argb(95, 255, 255, 255), android.graphics.Color.argb(0, 255, 255, 255), android.graphics.Color.argb(55, 0, 0, 0)),
                 floatArrayOf(0f, 0.55f, 1f),
                 android.graphics.Shader.TileMode.CLAMP,
             )
@@ -625,19 +618,6 @@ object Icons {
         return if (r < l || bt < t) null else android.graphics.Rect(l, t, r + 1, bt + 1)
     }
 
-    private fun shade(c: Int, f: Double): Int = android.graphics.Color.rgb(
-        (android.graphics.Color.red(c) * f).toInt().coerceIn(0, 255),
-        (android.graphics.Color.green(c) * f).toInt().coerceIn(0, 255),
-        (android.graphics.Color.blue(c) * f).toInt().coerceIn(0, 255),
-    )
-
-    /** Like mix, but also fades the alpha up (for glyphs on the see-through Clear tile). */
-    private fun over(a: Int, b: Int, t: Double): Int {
-        val m = mix(a, b, t)
-        val al = (android.graphics.Color.alpha(a) * (1 - t) + 255 * t).toInt().coerceIn(0, 255)
-        return android.graphics.Color.argb(al, android.graphics.Color.red(m), android.graphics.Color.green(m), android.graphics.Color.blue(m))
-    }
-
     private fun median(list: List<Int>): Int {
         if (list.isEmpty()) return android.graphics.Color.WHITE
         val r = list.map { android.graphics.Color.red(it) }.sorted()[list.size / 2]
@@ -659,16 +639,6 @@ object Icons {
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(c, hsv)
         return hsv[1]
-    }
-
-    private fun mix(a: Int, b: Int, t: Double): Int {
-        val u = 1.0 - t
-        return android.graphics.Color.argb(
-            android.graphics.Color.alpha(a),
-            (android.graphics.Color.red(a) * u + android.graphics.Color.red(b) * t).toInt(),
-            (android.graphics.Color.green(a) * u + android.graphics.Color.green(b) * t).toInt(),
-            (android.graphics.Color.blue(a) * u + android.graphics.Color.blue(b) * t).toInt(),
-        )
     }
 
     private fun drawInto(c: Canvas, d: Drawable, size: Int, scale: Float) {
@@ -708,12 +678,6 @@ object Icons {
         b.recycle()
         if (n == 0L) return Palette.SILVER
         return android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (bl / n).toInt())
-    }
-
-    private fun isGrey(c: Int): Boolean {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(c, hsv)
-        return hsv[1] < 0.18f
     }
 
     /** Keeps the hue, lifts it so it glows on a dark tile (white stays white). */

@@ -149,7 +149,6 @@ object Fonts {
 
 object Prefs {
     const val HERO_PIC = "hero_pic"
-    const val CAPSULE_PIC = "capsule_pic"
     const val CLOCK_STYLE = "clock_style" // StackedClock.VARSITY / DOTS / BOLD / THIN
     const val MONO_ICONS = "mono_icons"
     const val ICON_STYLE = "icon_style" // Icons.ORIGINAL / GLASS / MONO (unset = follow the theme)
@@ -207,12 +206,8 @@ object Prefs {
     const val THEME = "theme"
     /** Order of the built-in widgets ("|" list of ids). */
     const val W_ORDER = "w_order"
-    /** Dock icon count chosen by the user is just the dock list length; this is whether labels show. */
-    const val DOCK_LABELS = "dock_labels"
-    /** Page 1's order: "clock|music" or "music|clock". */
-    const val P1_ORDER = "p1_order"
     const val MUSIC_OFF = "music_off"
-    /** 0 glass, 1 solid, 2 clear (no background), 3 tinted with your wallpaper's colour. */
+    /** 0 glass, 1 solid, 2 clear (no background). */
     const val DOCK_STYLE = "dock_style"
     /** App list: 0 = scroll up and down, 1 = swipe sideways through pages. */
     const val DRAWER_LAYOUT = "drawer_layout"
@@ -222,8 +217,6 @@ object Prefs {
     const val DRAWER_NAMES = "drawer_names"
     /** App list icon size: 0 Normal, 1 Large, 2 Extra large. */
     const val DRAWER_SIZE = "drawer_size"
-    /** App list arrangement: 0 = A to Z, 1 = grouped into folders by kind (Social, Games…). */
-    const val DRAWER_GROUPS = "drawer_groups"
     /** Experimental chromatic dispersion on Liquid Glass. */
     const val GLASS_DISPERSE = "glass_disperse"
     /** How long to hold before editing starts: 0 Quick, 1 Normal, 2 Long (Settings → Gestures). */
@@ -239,8 +232,6 @@ object Prefs {
     const val DRAWER_ORDER = "drawer_order"
     /** Notification counts on the dock's apps. */
     const val DOCK_BADGES = "dock_badges"
-    /** Colour for Tinted icons (0 = from the wallpaper). */
-    const val ICON_TINT = "icon_tint"
 
     fun get(c: Context): SharedPreferences = c.getSharedPreferences("halo_launcher", Context.MODE_PRIVATE)
 
@@ -275,19 +266,6 @@ object Prefs {
     /** Before the home grid: whether a widget was switched on (used once, to carry your setup over). */
     fun widgetOnLegacy(c: Context, id: String): Boolean =
         if (id in OFF_BY_DEFAULT) id in get(c).getString(WIDGETS_ON, "")!!.split(',') else id !in get(c).getString(WIDGETS_OFF, "")!!.split(',')
-
-    private fun setWidgetLegacy(c: Context, id: String, on: Boolean) {
-        val off = get(c).getString(WIDGETS_OFF, "")!!.split(',').filter { it.isNotBlank() }.toMutableSet()
-        val onSet = get(c).getString(WIDGETS_ON, "")!!.split(',').filter { it.isNotBlank() }.toMutableSet()
-        if (on) {
-            off.remove(id)
-            onSet.add(id)
-        } else {
-            off.add(id)
-            onSet.remove(id)
-        }
-        get(c).edit().putString(WIDGETS_OFF, off.joinToString(",")).putString(WIDGETS_ON, onSet.joinToString(",")).apply()
-    }
 
     fun animations(c: Context) = get(c).getBoolean(ANIMATIONS, true)
 }

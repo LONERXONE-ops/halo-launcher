@@ -401,18 +401,12 @@ class DockBar(context: Context) : LinearLayout(context) {
         restyle()
     }
 
-    /** One UI 9-style dock styles: glass, solid, clear, or tinted with the wallpaper's colour. */
+    /** Dock styles: glass, solid, or clear. */
     fun restyle() {
         val r = dpf(34f)
         background = when (style(context)) {
             SOLID -> context.round(Palette.TILE, r)
             CLEAR -> null
-            TINTED -> {
-                val wc = Glass.wallColor(context) ?: Palette.GRAPHITE
-                context.round(Color.argb(150, (Color.red(wc) * 0.45f).toInt(), (Color.green(wc) * 0.45f).toInt(), (Color.blue(wc) * 0.45f).toInt()), r).apply {
-                    setStroke(dp(1), Color.argb(50, 255, 255, 255))
-                }
-            }
             // Glass means glass, whatever the theme (the Solid theme used to turn it into a tile).
             else -> GlassDrawable(this, r, 0.22f)
         }
@@ -422,7 +416,6 @@ class DockBar(context: Context) : LinearLayout(context) {
         const val GLASS = 0
         const val SOLID = 1
         const val CLEAR = 2
-        const val TINTED = 3
         val NAMES = listOf("Glass", "Solid", "Clear")
 
         /**
@@ -433,7 +426,8 @@ class DockBar(context: Context) : LinearLayout(context) {
         fun style(c: Context): Int {
             val p = Prefs.get(c)
             if (!p.contains(Prefs.DOCK_STYLE)) return if (Glass.enabled(c)) GLASS else SOLID
-            return p.getInt(Prefs.DOCK_STYLE, GLASS).let { if (it == TINTED) GLASS else it }
+            // Legacy value 3 was removed; map safely to GLASS.
+            return p.getInt(Prefs.DOCK_STYLE, GLASS).let { if (it in GLASS..CLEAR) it else GLASS }
         }
     }
 

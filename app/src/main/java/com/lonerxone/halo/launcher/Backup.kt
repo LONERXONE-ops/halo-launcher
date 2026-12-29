@@ -18,7 +18,7 @@ import java.io.File
  */
 object Backup {
     private const val FORMAT = "halo-launcher-backup"
-    private val PICTURES = listOf(Prefs.HERO_PIC, PhotoWidget.KEY, Prefs.CAPSULE_PIC)
+    private val PICTURES = listOf(Prefs.HERO_PIC, PhotoWidget.KEY)
 
     fun write(c: Context, to: Uri) {
         val prefs = JSONObject()
