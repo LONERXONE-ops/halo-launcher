@@ -363,7 +363,9 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
         }
     }
 
-    fun refresh() {
+    private var lastStateKey = ""
+
+    fun refresh(force: Boolean = false) {
         grid.numColumns = cols
         if (cellKey != builtCellKey) {
             // Names or size changed: start the list fresh, or recycled cells keep the old look
@@ -372,7 +374,14 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
             grid.verticalSpacing = dp(if (names) 18 else 12)
             grid.adapter = adapter
             pagesKey = ""
+            spanKey = ""
+            lastStateKey = ""
         }
+        val p = Prefs.get(context)
+        val q = search.text?.toString()?.trim()?.lowercase().orEmpty()
+        val stateKey = "${AppRepo.version}|${Groups.rev}|${DrawerFolders.rev}|${Icons.style(context)}|${IconPacks.current(context)}|$cols|$names|$iconDp|$horizontal|$arranging|${p.getString(Prefs.HIDDEN, "")}|${p.getString(Prefs.DRAWER_ORDER, "")}|${p.getString("drawer_folders", "")}|$q"
+        if (!force && stateKey == lastStateKey) return
+        lastStateKey = stateKey
         filter()
     }
 
@@ -389,7 +398,7 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
         }
         val cell = cellH()
         val rows = (h / cell).coerceAtLeast(2)
-        val key = entries.joinToString(",") { when (it) { is Entry.AppE -> it.app.key; is Entry.Folder -> it.id + it.size + Groups.folderApps(context, it.id).size } } + "|$cols|$names|$iconDp|$h"
+        val key = entries.joinToString(",") { when (it) { is Entry.AppE -> it.app.key; is Entry.Folder -> it.id + it.size + Groups.folderApps(context, it.id).size } } + "|$cols|$names|$iconDp|${Icons.style(context)}|${IconPacks.current(context)}|$h"
         if (key == pagesKey) return
         pagesKey = key
         pages.removeAllViews()
@@ -503,7 +512,7 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
     }
 
     fun updateBadges() {
-        adapter.notifyDataSetChanged()
+        if (grid.visibility == View.VISIBLE) adapter.notifyDataSetChanged()
         for (i in 0 until span.childCount) (span.getChildAt(i) as? AppIconView)?.let { it.badge = HaloLink.badges[it.app.pkg] ?: 0 }
         for (pi in 0 until pages.childCount) (pages.getChildAt(pi) as? ViewGroup)?.let { g -> for (i in 0 until g.childCount) (g.getChildAt(i) as? AppIconView)?.let { it.badge = HaloLink.badges[it.app.pkg] ?: 0 } }
         for (i in 0 until usedRow.childCount) (usedRow.getChildAt(i) as? AppIconView)?.let { it.badge = HaloLink.badges[it.app.pkg] ?: 0 }
@@ -567,7 +576,7 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
 
     /** Vertical: everything packed into one tall grid (folders take 1x1, 2x2 or 4x2). */
     private fun buildSpan() {
-        val key = entries.joinToString(",") { when (it) { is Entry.AppE -> it.app.key; is Entry.Folder -> it.id + it.size + Groups.folderApps(context, it.id).joinToString() } } + "|$cols|$names|$iconDp"
+        val key = entries.joinToString(",") { when (it) { is Entry.AppE -> it.app.key; is Entry.Folder -> it.id + it.size + Groups.folderApps(context, it.id).joinToString() } } + "|$cols|$names|$iconDp|${Icons.style(context)}|${IconPacks.current(context)}"
         if (key == spanKey) return
         spanKey = key
         span.removeAllViews()
@@ -593,11 +602,15 @@ class Drawer(context: Context, private val host: Host) : FrameLayout(context) {
             if (mid < -c.height || mid > vh + c.height) continue
             val f = ((bottom - mid) / zone).coerceIn(0f, 1f)
             val e = 1f - (1f - f) * (1f - f)
-            c.alpha = 0.15f + 0.85f * e
+            val ta = 0.15f + 0.85f * e
             val sc = 0.88f + 0.12f * e
-            c.scaleX = sc
-            c.scaleY = sc
-            c.translationY = (1f - e) * dpf(14f)
+            val ty = (1f - e) * dpf(14f)
+            if (c.alpha != ta) c.alpha = ta
+            if (c.scaleX != sc) {
+                c.scaleX = sc
+                c.scaleY = sc
+            }
+            if (c.translationY != ty) c.translationY = ty
         }
     }
 

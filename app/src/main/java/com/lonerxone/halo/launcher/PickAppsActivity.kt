@@ -8,12 +8,14 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.widget.BaseAdapter
 import android.widget.CheckBox
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.ListView
+import android.widget.TextView
 import android.widget.Toast
 
-/** Choose apps for the dock (max 5), favourites (max 4) or the hidden list. */
+/** Choose apps for the dock, favourites or the hidden list, with recycled rows. */
 class PickAppsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,41 +29,59 @@ class PickAppsActivity : Activity() {
         }
         val folder = key.startsWith("fapps_")
         val chosen = Prefs.list(this, key)
-        val col = LinearLayout(this).apply {
+        val apps = AppRepo.apps
+
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(28), dp(16), dp(28))
+            setPadding(dp(22), dp(28), dp(22), dp(14))
         }
-        col.addView(text(30f, Palette.INK, bold = true).apply {
-            text = title
-            setPadding(dp(6), dp(20), 0, dp(4))
-        })
-        col.addView(text(13.5f, Palette.WHITE70, lines = 2).apply {
+        header.addView(text(30f, Palette.INK, bold = true).apply { text = title })
+        header.addView(text(13.5f, Palette.WHITE70, lines = 2).apply {
             text = when {
                 folder -> "Tick the apps that belong in this folder."
                 max > 0 -> "Pick up to $max, in the order you want them."
-                else -> "Hidden apps leave the drawer and home screen; search still finds them."
+                else -> "Hidden apps leave the app list and home screen; search still finds them."
             }
-            setPadding(dp(6), 0, 0, dp(16))
+            setPadding(0, dp(4), 0, 0)
         })
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = round(Color.rgb(17, 17, 19), dpf(24f))
-        }
-        for (a in AppRepo.apps) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(6), dp(16), dp(6))
-            }
-            row.addView(AppIconView(this, a, 38, false, liveGlass = false), LinearLayout.LayoutParams(dp(50), dp(40)))
-            row.addView(text(15f, Palette.INK, bold = true).apply {
-                text = a.label
-                setPadding(dp(10), 0, 0, 0)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val cb = CheckBox(this).apply {
-                isChecked = a.key in chosen
-                buttonTintList = ColorStateList.valueOf(Palette.INK)
-                setOnCheckedChangeListener { b, on ->
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = apps.size
+            override fun getItem(position: Int) = apps[position]
+            override fun getItemId(position: Int) = position.toLong()
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val a = apps[position]
+                val row: LinearLayout
+                val icon: AppIconView
+                val label: TextView
+                val cb: CheckBox
+                if (convertView is LinearLayout && convertView.tag is Holder) {
+                    row = convertView
+                    val h = row.tag as Holder
+                    icon = h.icon
+                    label = h.label
+                    cb = h.cb
+                    icon.rebind(a)
+                } else {
+                    row = LinearLayout(this@PickAppsActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(20), dp(8), dp(20), dp(8))
+                        setBackgroundColor(Color.BLACK)
+                    }
+                    icon = AppIconView(this@PickAppsActivity, a, 38, false, liveGlass = false)
+                    label = text(15.5f, Palette.INK, bold = true).apply { setPadding(dp(12), 0, 0, 0) }
+                    cb = CheckBox(this@PickAppsActivity).apply { buttonTintList = ColorStateList.valueOf(Palette.INK) }
+                    row.addView(icon, LinearLayout.LayoutParams(dp(50), dp(42)))
+                    row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    row.addView(cb)
+                    row.tag = Holder(icon, label, cb)
+                }
+                label.text = a.label
+                cb.setOnCheckedChangeListener(null)
+                cb.isChecked = a.key in chosen
+                cb.setOnCheckedChangeListener { b, on ->
                     if (on) {
                         if (max > 0 && chosen.size >= max) {
                             b.isChecked = false
@@ -74,24 +94,30 @@ class PickAppsActivity : Activity() {
                     }
                     Prefs.setList(this@PickAppsActivity, key, chosen)
                 }
+                row.setOnClickListener { cb.toggle() }
+                return row
             }
-            row.addView(cb)
-            row.setOnClickListener { cb.toggle() }
-            card.addView(row)
         }
-        col.addView(card)
-        val sv = ScrollView(this).apply {
-            // Fades out at the edges instead of cutting things off.
-            isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength((32 * resources.displayMetrics.density).toInt())
+
+        val list = ListView(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(col)
+            divider = android.graphics.drawable.ColorDrawable(Color.argb(14, 255, 255, 255))
+            dividerHeight = 1
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(32))
+            clipToPadding = false
+            addHeaderView(header, null, false)
+            this.adapter = adapter
             setOnApplyWindowInsetsListener { v: View, insets: WindowInsets ->
                 val b = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(0, b.top, 0, b.bottom)
+                v.setPadding(0, b.top, 0, b.bottom + dp(20))
                 insets
             }
         }
-        setContentView(sv)
+        setContentView(list)
     }
+
+    private class Holder(val icon: AppIconView, val label: TextView, val cb: CheckBox)
 }

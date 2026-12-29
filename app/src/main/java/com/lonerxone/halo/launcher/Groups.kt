@@ -29,15 +29,24 @@ import kotlin.math.abs
 object Groups {
     // ----- folders: "folder:<n>" -----
 
+    /** Increments whenever folder membership or names change (for cheap dirty checks). */
+    @Volatile
+    var rev = 0
+        private set
+
     fun folderApps(c: Context, id: String): MutableList<String> = Prefs.list(c, "fapps_" + id.removePrefix("folder:"))
 
-    fun setFolderApps(c: Context, id: String, keys: List<String>) = Prefs.setList(c, "fapps_" + id.removePrefix("folder:"), keys.distinct())
+    fun setFolderApps(c: Context, id: String, keys: List<String>) {
+        Prefs.setList(c, "fapps_" + id.removePrefix("folder:"), keys.distinct())
+        rev++
+    }
 
     fun folderName(c: Context, id: String): String =
         Prefs.get(c).getString("fname_" + id.removePrefix("folder:"), null) ?: suggestName(c, folderApps(c, id))
 
     fun setFolderName(c: Context, id: String, name: String) {
         Prefs.get(c).edit().putString("fname_" + id.removePrefix("folder:"), name.trim().ifEmpty { "Folder" }).apply()
+        rev++
     }
 
     /** A name from what's inside (Social, Games…), like iOS does. */
@@ -227,8 +236,13 @@ object DrawerFolders {
 
     fun size(c: Context, id: String): Int = Prefs.get(c).getInt("fsize_$id", 0)
 
+    @Volatile
+    var rev = 0
+        private set
+
     fun setSize(c: Context, id: String, s: Int) {
         Prefs.get(c).edit().putInt("fsize_$id", s.coerceIn(0, 2)).apply()
+        rev++
     }
 
     /** Every app that sits in one of them (those don't show on their own in the list). */

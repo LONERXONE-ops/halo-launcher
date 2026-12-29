@@ -42,6 +42,14 @@ class App(
 object AppRepo {
     var apps: List<App> = emptyList()
         private set
+    @Volatile
+    private var byKeyMap: Map<String, App> = emptyMap()
+    @Volatile
+    private var byPkgMap: Map<String, App> = emptyMap()
+    /** Increments whenever the app list changes, for cheap dirty checks. */
+    @Volatile
+    var version = 0
+        private set
     private val listeners = mutableListOf<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
@@ -50,7 +58,24 @@ object AppRepo {
     fun addListener(l: () -> Unit) { listeners += l }
     fun removeListener(l: () -> Unit) { listeners -= l }
 
-    fun byKey(key: String): App? = apps.firstOrNull { it.key == key }
+    fun byKey(key: String): App? = byKeyMap[key]
+
+    fun byPkg(pkg: String): App? = byPkgMap[pkg]
+
+    fun hasPkg(pkg: String): Boolean = pkg in byPkgMap
+
+    private fun setApps(list: List<App>) {
+        apps = list
+        val km = HashMap<String, App>(list.size)
+        val pm = HashMap<String, App>(list.size)
+        for (a in list) {
+            km[a.key] = a
+            pm.putIfAbsent(a.pkg, a)
+        }
+        byKeyMap = km
+        byPkgMap = pm
+        version++
+    }
 
     fun load(ctx: Context) {
         val app = ctx.applicationContext
@@ -69,11 +94,13 @@ object AppRepo {
             // First start (or the launcher was closed by Android to save
             // memory): read the app list right away so the dock and home
             // icons appear in the very first frame instead of popping in.
-            apps = try {
-                query(app)
-            } catch (_: Exception) {
-                emptyList()
-            }
+            setApps(
+                try {
+                    query(app)
+                } catch (_: Exception) {
+                    emptyList()
+                },
+            )
             for (l in listeners.toList()) l()
         } else {
             reload(app, null)
@@ -81,11 +108,12 @@ object AppRepo {
     }
 
     private fun reload(ctx: Context, changedPkg: String?) {
+        IconPacks.forgetInstalled()
         if (changedPkg != null) Icons.forget(changedPkg)
         io.execute {
             val list = query(ctx)
             main.post {
-                apps = list
+                setApps(list)
                 for (l in listeners.toList()) l()
             }
         }
@@ -179,21 +207,19 @@ object Icons {
     /** [glass] = draw a glass tile behind the (transparent) symbol. */
     class Result(val bitmap: Bitmap, val glass: Boolean = false)
 
-    private val cache = object : LruCache<String, Result>(12 * 1024 * 1024) {
+    private val maxCache = minOf(24 * 1024 * 1024, (Runtime.getRuntime().maxMemory() / 12).toInt().coerceAtLeast(12 * 1024 * 1024))
+    private val cache = object : LruCache<String, Result>(maxCache) {
         override fun sizeOf(key: String, value: Result) = value.bitmap.byteCount
     }
     private val io = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
-
-    @Volatile
-    private var pack = ""
+    private val diskCount = java.util.concurrent.atomic.AtomicInteger(-1)
 
     /**
      * The icon look. Not chosen yet = follow the theme (Liquid Glass theme →
      * glass icons), because a theme should reach everything.
      */
     fun style(ctx: Context): Int {
-        pack = IconPacks.current(ctx)
         val p = Prefs.get(ctx)
         if (!p.contains(Prefs.ICON_STYLE)) return if (Glass.enabled(ctx)) GLASS else ORIGINAL
         return when (val v = p.getInt(Prefs.ICON_STYLE, ORIGINAL)) {
@@ -203,7 +229,8 @@ object Icons {
     }
 
     fun forget(pkg: String) {
-        for (k in cache.snapshot().keys) if (k.contains(pkg)) cache.remove(k)
+        val prefix = "$pkg/"
+        for (k in cache.snapshot().keys) if (k.startsWith(prefix)) cache.remove(k)
     }
 
     fun forgetAll() {
@@ -211,63 +238,80 @@ object Icons {
         IconPacks.forget()
     }
 
-    fun cached(app: App, style: Int, size: Int): Result? = cache.get(keyOf(app, style, size))
+    fun cached(ctx: Context, app: App, style: Int, size: Int): Result? =
+        cache.get(keyOf(app, style, size, IconPacks.current(ctx)))
 
     /**
      * Rendered icons are also kept on disk, so after Android closes the
      * launcher (it does that to save memory while you're in a big app) the
      * icons come straight back instead of being worked out again.
      */
-    private fun diskFile(ctx: Context, app: App, style: Int, size: Int): java.io.File {
+    private fun diskFile(ctx: Context, app: App, style: Int, size: Int, pack: String): java.io.File {
         val stamp = try {
             java.io.File(app.info.applicationInfo.sourceDir).lastModified()
         } catch (_: Exception) {
             0L
         }
         val dir = java.io.File(ctx.cacheDir, "icons")
-        return java.io.File(dir, Integer.toHexString((keyOf(app, style, size) + "|" + stamp).hashCode()) + ".png")
+        return java.io.File(dir, Integer.toHexString((keyOf(app, style, size, pack) + "|" + stamp).hashCode()) + ".png")
     }
 
-    /** From memory, else from the disk cache (fast enough to do right away); null = render it. */
     /** Shrinks the in-memory icons to a third (memory is short); they reload from disk as needed. */
     fun trim() = cache.trimToSize(cache.maxSize() / 3)
 
-    fun cachedOrDisk(ctx: Context, app: App, style: Int, size: Int): Result? {
-        cached(app, style, size)?.let { return it }
-        val f = diskFile(ctx, app, style, size)
-        val g = java.io.File(f.path + ".g")
+    private fun readDisk(ctx: Context, app: App, style: Int, size: Int, pack: String): Result? {
+        val f = diskFile(ctx, app, style, size, pack)
         if (!f.exists()) return null
+        val g = java.io.File(f.path + ".g")
         val b = try {
             android.graphics.BitmapFactory.decodeFile(f.path)
         } catch (_: Throwable) {
             null
         } ?: return null
-        val r = Result(b, glass = g.exists())
-        cache.put(keyOf(app, style, size), r)
-        return r
+        return Result(b, glass = g.exists())
     }
 
-    private fun saveDisk(ctx: Context, app: App, style: Int, size: Int, r: Result) {
+    private fun saveDisk(ctx: Context, app: App, style: Int, size: Int, pack: String, r: Result) {
         try {
-            val f = diskFile(ctx, app, style, size)
+            val f = diskFile(ctx, app, style, size, pack)
             val dir = f.parentFile ?: return
             dir.mkdirs()
-            // Keep the folder from growing forever.
-            if ((dir.list()?.size ?: 0) > 600) dir.listFiles()?.forEach { it.delete() }
+            // Track file count instead of listing the directory on every save.
+            var count = diskCount.get()
+            if (count < 0) {
+                count = dir.list()?.size ?: 0
+                diskCount.set(count)
+            }
+            if (count > 600) {
+                dir.listFiles()?.forEach { it.delete() }
+                diskCount.set(0)
+            }
+            val existed = f.exists()
             f.outputStream().use { r.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             val g = java.io.File(f.path + ".g")
             if (r.glass) g.createNewFile() else g.delete()
+            if (!existed) diskCount.incrementAndGet()
         } catch (_: Throwable) {
         }
     }
 
-    private fun keyOf(app: App, style: Int, size: Int) = "${app.key}|$style|$size|$pack|v6"
+    private fun keyOf(app: App, style: Int, size: Int, pack: String) = "${app.key}|$style|$size|$pack|v6"
 
-    fun load(ctx: Context, app: App, style: Int, size: Int, done: (Result) -> Unit) {
-        val k = keyOf(app, style, size)
-        cache.get(k)?.let { done(it); return }
+    /**
+     * Checks memory cache synchronously; on miss, reads disk cache or renders
+     * off the main thread. Callback passes whether it came from disk cache.
+     */
+    fun load(ctx: Context, app: App, style: Int, size: Int, done: (Result, Boolean) -> Unit) {
+        val pack = IconPacks.current(ctx)
+        val k = keyOf(app, style, size, pack)
+        cache.get(k)?.let { done(it, true); return }
         val c = ctx.applicationContext
         io.execute {
+            readDisk(c, app, style, size, pack)?.let { d ->
+                cache.put(k, d)
+                main.post { done(d, true) }
+                return@execute
+            }
             val r = try {
                 render(c, app, style, size)
             } catch (_: Throwable) {
@@ -275,22 +319,28 @@ object Icons {
             }
             if (r != null) {
                 cache.put(k, r)
-                saveDisk(c, app, style, size, r)
-                main.post { done(r) }
+                saveDisk(c, app, style, size, pack, r)
+                main.post { done(r, false) }
             }
         }
     }
 
     /** Right now, on this thread (for Halo, through IconProvider). */
     fun renderNow(ctx: Context, app: App, style: Int, size: Int): Result? {
-        cachedOrDisk(ctx, app, style, size)?.let { return it }
+        val pack = IconPacks.current(ctx)
+        val k = keyOf(app, style, size, pack)
+        cache.get(k)?.let { return it }
+        readDisk(ctx, app, style, size, pack)?.let {
+            cache.put(k, it)
+            return it
+        }
         val r = try {
             render(ctx, app, style, size)
         } catch (_: Throwable) {
             null
         } ?: return null
-        cache.put(keyOf(app, style, size), r)
-        saveDisk(ctx, app, style, size, r)
+        cache.put(k, r)
+        saveDisk(ctx, app, style, size, pack, r)
         return r
     }
 
@@ -471,18 +521,31 @@ object Icons {
 
     /** How much of the symbol's own box is solid (near 1 = a filled square or circle, not a symbol). */
     private fun coverage(b: Bitmap): Float {
-        val box = bounds(b) ?: return 0f
         val w = b.width
-        val px = IntArray(w * b.height)
-        b.getPixels(px, 0, w, 0, 0, w, b.height)
+        val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        var l = w
+        var t = h
+        var r = -1
+        var bt = -1
+        for (y in 0 until h) for (x in 0 until w) {
+            if (android.graphics.Color.alpha(px[y * w + x]) > 50) {
+                if (x < l) l = x
+                if (x > r) r = x
+                if (y < t) t = y
+                if (y > bt) bt = y
+            }
+        }
+        if (r < l || bt < t) return 0f
         var solid = 0
         var all = 0
-        for (y in box.top until box.bottom) for (x in box.left until box.right) {
+        for (y in t..bt) for (x in l..r) {
             all++
             if (android.graphics.Color.alpha(px[y * w + x]) > 150) solid++
         }
         // Fills most of its box and the box is most of the icon: a blob.
-        val big = box.width() * box.height() > w * b.height * 0.45f
+        val big = (r - l + 1) * (bt - t + 1) > w * h * 0.45f
         return if (big && all > 0) solid.toFloat() / all else 0f
     }
 

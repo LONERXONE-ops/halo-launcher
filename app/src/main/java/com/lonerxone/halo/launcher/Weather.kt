@@ -24,6 +24,7 @@ object Weather {
     var now: Now? = null
         private set
     private val main = Handler(Looper.getMainLooper())
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var loading = false
 
     fun describe(code: Int): String = when (code) {
@@ -86,7 +87,7 @@ object Weather {
         }
         loading = true
         val f = p.getBoolean(Prefs.FAHRENHEIT, false)
-        Thread {
+        io.execute {
             try {
                 val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                     "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min" +
@@ -108,7 +109,7 @@ object Weather {
                     done()
                 }
             }
-        }.start()
+        }
     }
 
     private fun restore(c: Context) {
@@ -170,7 +171,7 @@ object Weather {
 
     /** Finds a city by name (Settings → Weather). */
     fun searchCity(name: String, done: (List<Triple<String, Double, Double>>) -> Unit) {
-        Thread {
+        io.execute {
             val out = try {
                 val json = JSONObject(get("https://geocoding-api.open-meteo.com/v1/search?count=6&name=" + URLEncoder.encode(name, "UTF-8")))
                 val arr = json.optJSONArray("results")
@@ -183,7 +184,7 @@ object Weather {
                 emptyList()
             }
             main.post { done(out) }
-        }.start()
+        }
     }
 
     fun setPlace(c: Context, name: String?, lat: Double?, lon: Double?) {
@@ -213,10 +214,14 @@ object Weather {
 
     private fun get(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 10_000
-        c.setRequestProperty("User-Agent", "HaloLauncher-Android")
-        return c.inputStream.bufferedReader().use { it.readText() }
+        return try {
+            c.connectTimeout = 10_000
+            c.readTimeout = 10_000
+            c.setRequestProperty("User-Agent", "HaloLauncher-Android")
+            c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
     }
 }
 

@@ -155,7 +155,20 @@ object HomeLayout {
     /** Pull anything that no longer fits (fewer rows) back onto the grid. */
     private fun normalize(c: Context) {
         val list = items ?: return
-        val bad = list.filter { it.row + it.sy > rows || it.col + it.sx > COLS || it.col < 0 || it.row < 0 || list.any { o -> o !== it && o.overlaps(it) && list.indexOf(o) < list.indexOf(it) } }
+        val bad = ArrayList<Item>()
+        for (i in list.indices) {
+            val it = list[i]
+            var invalid = it.row + it.sy > rows || it.col + it.sx > COLS || it.col < 0 || it.row < 0
+            if (!invalid) {
+                for (j in 0 until i) {
+                    if (list[j].overlaps(it)) {
+                        invalid = true
+                        break
+                    }
+                }
+            }
+            if (invalid) bad += it
+        }
         if (bad.isEmpty()) return
         list.removeAll(bad)
         for (b in bad) {

@@ -65,14 +65,45 @@ object Steps : SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 }
 
+/** Shared background worker for calendar and screen time queries. */
+private object DataIo {
+    val exec: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
+}
+
 /** Today's events from the phone's calendars (needs calendar permission). */
 object Agenda {
     class Event(val title: String, val begin: Long, val end: Long, val allDay: Boolean)
 
+    @Volatile
+    private var cached: List<Event> = emptyList()
+    @Volatile
+    private var cachedAt = 0L
+    @Volatile
+    private var busy = false
+    var listener: (() -> Unit)? = null
+
     fun allowed(c: Context) = c.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
+    /** Returns cached events immediately and refreshes off the main thread at most once a minute. */
     fun today(c: Context): List<Event> {
         if (!allowed(c)) return emptyList()
+        val now = System.currentTimeMillis()
+        if (now - cachedAt > 60_000L && !busy) {
+            busy = true
+            val app = c.applicationContext
+            DataIo.exec.execute {
+                val fresh = query(app)
+                cached = fresh
+                cachedAt = System.currentTimeMillis()
+                busy = false
+                listener?.let { l -> DataIo.main.post(l) }
+            }
+        }
+        return cached
+    }
+
+    private fun query(c: Context): List<Event> {
         val now = System.currentTimeMillis()
         val end = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 23)
@@ -128,13 +159,13 @@ object ScreenTime {
         if (now - cachedAt > 60_000L && !busy) {
             busy = true
             val app = c.applicationContext
-            Thread {
+            DataIo.exec.execute {
                 val r = compute(app)
                 cached = r
                 cachedAt = System.currentTimeMillis()
                 busy = false
-                listener?.let { l -> android.os.Handler(android.os.Looper.getMainLooper()).post(l) }
-            }.start()
+                listener?.let { l -> DataIo.main.post(l) }
+            }
         }
         return cached
     }
@@ -155,9 +186,8 @@ object ScreenTime {
             return null
         }
         val skip = setOf(c.packageName, "com.android.systemui", "com.sec.android.app.launcher", "android")
-        val launchable = AppRepo.apps.map { it.pkg }.toSet()
         val list = stats.values
-            .filter { it.packageName !in skip && it.packageName in launchable && it.totalTimeInForeground > 60_000L }
+            .filter { it.packageName !in skip && AppRepo.hasPkg(it.packageName) && it.totalTimeInForeground > 60_000L }
             .map { it.packageName to it.totalTimeInForeground }
             .sortedByDescending { it.second }
         return Result(list.sumOf { it.second }, list.take(3))

@@ -414,10 +414,14 @@ class WallpaperActivity : Activity() {
 
     private fun get(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "HaloLauncher-Android")
-        c.connectTimeout = 15_000
-        c.readTimeout = 20_000
-        return c.inputStream.bufferedReader().use { it.readText() }
+        return try {
+            c.setRequestProperty("User-Agent", "HaloLauncher-Android")
+            c.connectTimeout = 15_000
+            c.readTimeout = 20_000
+            c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun showStatus(s: String?) {
@@ -459,7 +463,18 @@ class WallpaperActivity : Activity() {
             thumbs.get(k)?.let { iv.setImageBitmap(it); return iv }
             io.execute {
                 val b = try {
-                    if (w.local != null) decodeSmall(w.local) else BitmapFactory.decodeStream((URL(w.thumb).openConnection() as HttpURLConnection).apply { setRequestProperty("User-Agent", "HaloLauncher-Android") }.inputStream)
+                    if (w.local != null) decodeSmall(w.local) else {
+                        val c = (URL(w.thumb).openConnection() as HttpURLConnection).apply {
+                            setRequestProperty("User-Agent", "HaloLauncher-Android")
+                            connectTimeout = 15_000
+                            readTimeout = 20_000
+                        }
+                        try {
+                            c.inputStream.use { BitmapFactory.decodeStream(it) }
+                        } finally {
+                            c.disconnect()
+                        }
+                    }
                 } catch (_: Exception) {
                     null
                 } ?: return@execute
@@ -545,11 +560,20 @@ class WallpaperActivity : Activity() {
         if (w.local == null && w.uri == null) {
             io.execute {
                 val b = try {
-                    decodeLarge(URL(w.full).openConnection().apply { setRequestProperty("User-Agent", "HaloLauncher-Android") }.getInputStream().readBytes())
+                    val c = (URL(w.full).openConnection() as HttpURLConnection).apply {
+                        setRequestProperty("User-Agent", "HaloLauncher-Android")
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                    }
+                    try {
+                        decodeLarge(c.inputStream.use { it.readBytes() })
+                    } finally {
+                        c.disconnect()
+                    }
                 } catch (_: Exception) {
                     null
                 }
-                ui.post { if (shown === w && b != null) img.setFull(b) }
+                ui.post { if (!isDestroyed && !isFinishing && shown === w && b != null) img.setFull(b) }
             }
         } else {
             io.execute {
@@ -565,7 +589,7 @@ class WallpaperActivity : Activity() {
                 } catch (_: Exception) {
                     null
                 }
-                ui.post { if (shown === w && b != null) img.setFull(b) }
+                ui.post { if (!isDestroyed && !isFinishing && shown === w && b != null) img.setFull(b) }
             }
         }
 
@@ -655,6 +679,7 @@ class WallpaperActivity : Activity() {
     }
 
     override fun onDestroy() {
+        io.shutdownNow()
         Glass.endPreview()
         Palette.adapt(this)
         super.onDestroy()
@@ -691,7 +716,18 @@ class WallpaperActivity : Activity() {
                     d.setTargetSize((i.size.width * k).toInt(), (i.size.height * k).toInt())
                 }
             }
-            else -> decodeLarge(URL(w.full).openConnection().apply { setRequestProperty("User-Agent", "HaloLauncher-Android") }.getInputStream().readBytes())
+            else -> {
+                val c = (URL(w.full).openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("User-Agent", "HaloLauncher-Android")
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                }
+                try {
+                    decodeLarge(c.inputStream.use { it.readBytes() })
+                } finally {
+                    c.disconnect()
+                }
+            }
         } ?: throw IllegalStateException("decode")
         f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
         return f

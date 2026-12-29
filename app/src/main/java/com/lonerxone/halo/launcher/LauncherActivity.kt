@@ -86,9 +86,13 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
     private var lastScreenTime = 0L
 
     private val appsChanged: () -> Unit = {
-        rebuildApps()
-        // Home-screen app icons too (an app was added, removed or updated).
-        if (!editor.isDragging && HomeLayout.all(this).any { it.id.startsWith("app:") }) rebuildHome()
+        if (!visibleNow) {
+            dirty = true
+        } else {
+            rebuildApps()
+            // Home-screen app icons too (an app was added, removed or updated).
+            if (!editor.isDragging && HomeLayout.all(this).any { it.id.startsWith("app:") }) rebuildHome()
+        }
     }
     private val haloChanged: () -> Unit = { onHalo() }
     private val glassChanged: () -> Unit = {
@@ -109,7 +113,9 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
     private val tick = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_BATTERY_CHANGED -> refreshWidgets("battery")
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    for (w in widgets) (w as? BatteryWidget)?.refresh(i)
+                }
                 // A new wallpaper while the home screen is up: new glass and colours straight away.
                 @Suppress("DEPRECATION")
                 Intent.ACTION_WALLPAPER_CHANGED -> {
@@ -146,11 +152,13 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
             rebuildApps()
             rebuildHome()
         }
+        builtLook = lookKey()
         dirty = false
         HaloLink.addListener(haloChanged)
         HaloLink.start(this)
         Glass.addListener(glassChanged)
         ScreenTime.listener = { refreshWidgets("screen") }
+        Agenda.listener = { refreshWidgets("agenda") }
         // Unlocking the phone: the home screen zooms in, like iOS.
         registerReceiver(unlock, IntentFilter(Intent.ACTION_USER_PRESENT))
         Prefs.get(this).registerOnSharedPreferenceChangeListener(prefsWatch)
@@ -296,6 +304,11 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
             unregisterReceiver(unlock)
         } catch (_: Exception) {
         }
+        musicTick?.let { ui.removeCallbacks(it) }
+        root.removeCallbacks(quietRebuild)
+        root.removeCallbacks(edgeTickRef)
+        ScreenTime.listener = null
+        Agenda.listener = null
         AppRepo.removeListener(appsChanged)
         HaloLink.removeListener(haloChanged)
         Glass.removeListener(glassChanged)
@@ -797,6 +810,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
         val list = widgets.toList()
         for ((i, w) in list.withIndex()) {
             root.postDelayed({
+                if (isFinishing || isDestroyed || !w.isAttachedToWindow) return@postDelayed
                 if (w.id == "screen" && System.currentTimeMillis() - lastScreenTime < 60_000L) return@postDelayed
                 if (w.id == "screen") lastScreenTime = System.currentTimeMillis()
                 w.refresh()
@@ -987,11 +1001,18 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
             lastDrawerHalf = progress >= 0.5f
             updateMusicPresence()
         }
+        val moving = progress > 0.001f && progress < 0.999f
+        val wantLayer = if (moving) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
         val s = 1f - progress * 0.06f
         for (v in listOf<View>(pager, dock, dots)) {
+            if (v.layerType != wantLayer) v.setLayerType(wantLayer, null)
             v.alpha = 1f - progress
             v.scaleX = s
             v.scaleY = s
+        }
+        if (progress <= 0.001f) {
+            pager.invalidateGlass()
+            dock.invalidateGlass()
         }
     }
 
@@ -1193,7 +1214,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
     }
 
     override fun launchPackage(pkg: String, from: View) {
-        AppRepo.apps.firstOrNull { it.pkg == pkg }?.let { AppRepo.launch(this, it, from) }
+        AppRepo.byPkg(pkg)?.let { AppRepo.launch(this, it, from) }
     }
 
     // =====================================================================
@@ -1289,6 +1310,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
     private var hoverArgs: FloatArray? = null
     private var hoverId: String? = null
     private var edgeQueued = false
+    private val tmpRectF = android.graphics.RectF()
 
     /**
      * Turning the page while dragging. Holding still at the edge must work
@@ -1364,7 +1386,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                 (id.startsWith("w:") && (under.id.startsWith("w:") || under.id.startsWith("stack:")) && under.sx == item.sx && under.sy == item.sy)
             )
         if (canMerge && under != null) {
-            val r = g.rectOf(under.col, under.row, under.sx, under.sy, android.graphics.RectF())
+            val r = g.rectOf(under.col, under.row, under.sx, under.sy, tmpRectF)
             val fx = fingerX - loc[0]
             val fy = fingerY - loc[1]
             val inX = abs(fx - r.centerX()) < r.width() * 0.32f
@@ -1772,7 +1794,11 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                         }
                     }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> mode = 0
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    mode = 0
+                    tracker?.recycle()
+                    tracker = null
+                }
             }
             return false
         }
@@ -1786,11 +1812,15 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                     MotionEvent.ACTION_UP -> {
                         tracker?.computeCurrentVelocity(1000)
                         val vy = tracker?.yVelocity ?: 0f
+                        tracker?.recycle()
+                        tracker = null
                         if (vy < -500f || (vy < 500f && drawer.progress() > 0.3f)) drawer.open() else drawer.close()
                         mode = 0
                     }
                     // The system took the gesture over (home / recents): put the list away.
                     MotionEvent.ACTION_CANCEL -> {
+                        tracker?.recycle()
+                        tracker = null
                         drawer.close()
                         mode = 0
                     }

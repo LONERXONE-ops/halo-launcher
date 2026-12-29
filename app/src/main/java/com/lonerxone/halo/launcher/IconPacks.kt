@@ -50,7 +50,14 @@ object IconPacks {
         "app.lawnchair.icons.THEMED_ICON",
     )
 
+    @Volatile
+    private var installedCache: List<Pack>? = null
+    @Volatile
+    private var installedAt = 0L
+
     fun installed(c: Context): List<Pack> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        installedCache?.takeIf { now - installedAt < 30_000L }?.let { return it }
         val pm = c.packageManager
         val found = LinkedHashMap<String, Pack>()
         for (a in ACTIONS) {
@@ -70,7 +77,15 @@ object IconPacks {
                 found[pkg] = Pack(pkg, label)
             }
         }
-        return found.values.sortedBy { it.label.lowercase() }
+        return found.values.sortedBy { it.label.lowercase() }.also {
+            installedCache = it
+            installedAt = now
+        }
+    }
+
+    fun forgetInstalled() {
+        installedCache = null
+        installedAt = 0L
     }
 
     /** The pack in use ("" = the apps' own icons). */
@@ -100,6 +115,7 @@ object IconPacks {
     @Synchronized
     fun forget() {
         loaded.clear()
+        forgetInstalled()
     }
 
     private fun parse(c: Context, pkg: String): Loaded? {
@@ -225,12 +241,16 @@ object IconPacks {
         val api = if (s.store == "izzy") "https://apt.izzysoft.de/fdroid/api/v1/packages/${s.pkg}" else "https://f-droid.org/api/v1/packages/${s.pkg}"
         val repo = if (s.store == "izzy") "https://apt.izzysoft.de/fdroid/repo/" else "https://f-droid.org/repo/"
         val c = URL(api).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "HaloLauncher-Android")
-        c.connectTimeout = 15_000
-        c.readTimeout = 20_000
-        val body = c.inputStream.bufferedReader().use { it.readText() }
-        val j = JSONObject(body)
-        val vc = j.optLong("suggestedVersionCode", -1L).takeIf { it > 0 } ?: j.optJSONArray("packages")?.optJSONObject(0)?.optLong("versionCode") ?: return null
-        return "$repo${s.pkg}_$vc.apk" to -1L
+        return try {
+            c.setRequestProperty("User-Agent", "HaloLauncher-Android")
+            c.connectTimeout = 15_000
+            c.readTimeout = 20_000
+            val body = c.inputStream.bufferedReader().use { it.readText() }
+            val j = JSONObject(body)
+            val vc = j.optLong("suggestedVersionCode", -1L).takeIf { it > 0 } ?: j.optJSONArray("packages")?.optJSONObject(0)?.optLong("versionCode") ?: return null
+            "$repo${s.pkg}_$vc.apk" to -1L
+        } finally {
+            c.disconnect()
+        }
     }
 }

@@ -104,7 +104,7 @@ object Glass {
         }
         // Centre-crop the picture to the window.
         val s = maxOf(w.toFloat() / src.width, h.toFloat() / src.height)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
         val m = Matrix().apply {
             setScale(s, s)
             postTranslate((w - src.width * s) / 2f, (h - src.height * s) / 2f)
@@ -114,6 +114,7 @@ object Glass {
         clearShader = clearOf(out)
         val small = Bitmap.createScaledBitmap(out, (w / SCALE).coerceAtLeast(1), (h / SCALE).coerceAtLeast(1), true)
         val b = boxBlur(small, 4)
+        if (small !== out) small.recycle()
         blurred = b
         blurredShader = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
             setLocalMatrix(Matrix().apply { setScale(SCALE.toFloat(), SCALE.toFloat()) })
@@ -324,7 +325,22 @@ object Glass {
         return avg
     }
 
+    @Volatile
     private var pendingKey = ""
+    private val loader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Decodes a picture downsampled to roughly match the target screen size. */
+    private fun decodeSampled(path: String, reqW: Int, reqH: Int): Bitmap? {
+        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(path, opts)
+        var sample = 1
+        while (opts.outWidth / (sample * 2) >= reqW && opts.outHeight / (sample * 2) >= reqH) sample *= 2
+        return android.graphics.BitmapFactory.decodeFile(path, android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        })
+    }
 
     /**
      * Works out the background off the main thread: your picture if you set
@@ -338,14 +354,13 @@ object Glass {
         if (key == loadedKey) return
         if (key == pendingKey) return
         pendingKey = key
-        Thread {
+        loader.execute {
             val src: Bitmap? = try {
                 val f = Prefs.picFile(app, Prefs.HERO_PIC)
-                if (picAt != 0L && f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath) else wallpaperBitmap(app)
+                if (picAt != 0L && f.exists()) decodeSampled(f.absolutePath, w, h) else wallpaperBitmap(app)
             } catch (_: Throwable) {
                 null
             }
-            val main = android.os.Handler(android.os.Looper.getMainLooper())
             try {
                 // Do the heavy work here, then hand over.
                 val prepared = src?.let { prepare(it, w, h) }
@@ -363,7 +378,7 @@ object Glass {
                     done()
                 }
             }
-        }.start()
+        }
     }
 
     /** Forget the cached key so the next load() redoes it (after picking a new picture). */
@@ -421,7 +436,9 @@ object Glass {
         }
         Canvas(out).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG))
         val small = Bitmap.createScaledBitmap(out, (w / SCALE).coerceAtLeast(1), (h / SCALE).coerceAtLeast(1), true)
-        return Prepared(out, boxBlur(small, 4), clearOf(out))
+        val blur = boxBlur(small, 4)
+        if (small !== out) small.recycle()
+        return Prepared(out, blur, clearOf(out))
     }
 
     private fun install(p: Prepared?) {
@@ -643,6 +660,7 @@ class GlassDrawable(
     private var oldBmp: Bitmap? = null
     private val drawnAt = IntArray(2)
     private val now = IntArray(2)
+    private val tmpMatrix = Matrix()
 
     // ----- touch (set by LiquidTouch) -----
     /** 0 = resting, 1 = fully pressed: the glass swells, bends more and lights up. */
@@ -682,7 +700,7 @@ class GlassDrawable(
     private val follow = android.view.ViewTreeObserver.OnPreDrawListener {
         if (!owned && host.background !== this && host.foreground !== this) {
             unhook()
-        } else {
+        } else if (host.isShown && Glass.backdrop != null) {
             host.getLocationInWindow(now)
             if (now[0] != drawnAt[0] || now[1] != drawnAt[1]) { if (owned) host.invalidate() else invalidateSelf() }
         }
@@ -781,10 +799,9 @@ class GlassDrawable(
                     oldShader = it
                     oldBmp = bmp
                 }
-                own.setLocalMatrix(Matrix().apply {
-                    setScale(Glass.SCALE_F, Glass.SCALE_F)
-                    postTranslate(-ox + rect.left, -oy + rect.top)
-                })
+                tmpMatrix.setScale(Glass.SCALE_F, Glass.SCALE_F)
+                tmpMatrix.postTranslate(-ox + rect.left, -oy + rect.top)
+                own.setLocalMatrix(tmpMatrix)
                 paint.shader = own
                 canvas.drawRoundRect(rect, radius, radius, paint)
             }
@@ -912,6 +929,6 @@ fun View.surface(radius: Float, darkness: Float = 0.28f): Drawable =
 
 /** Glass panes sample the background at their place on screen, so redraw them when they move. */
 fun View.invalidateGlass() {
-    if (background is GlassDrawable) invalidate()
+    if (background is GlassDrawable || (this as? AppIconView)?.glassTile() != null) invalidate()
     if (this is android.view.ViewGroup) for (i in 0 until childCount) getChildAt(i).invalidateGlass()
 }

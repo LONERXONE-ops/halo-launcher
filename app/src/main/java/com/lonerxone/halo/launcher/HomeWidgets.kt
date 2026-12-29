@@ -408,12 +408,14 @@ class BatteryWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Battery") 
         refresh()
     }
 
-    override fun refresh() {
+    override fun refresh() = refresh(null)
+
+    fun refresh(batteryIntent: android.content.Intent?) {
         val bm = context.getSystemService(BatteryManager::class.java) ?: return
         // Plugged in counts as charging, from Android's last battery report.
         // (isCharging alone missed it right after plugging in, and stays
         // false while Samsung's battery protection holds the charge.)
-        val sticky = try {
+        val sticky = batteryIntent ?: try {
             context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
         } catch (_: Exception) {
             null
@@ -424,6 +426,9 @@ class BatteryWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Battery") 
             ?: sticky?.let { it.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / it.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1) } ?: 0
         val charging = bm.isCharging || plugged || status == BatteryManager.BATTERY_STATUS_CHARGING
         val low = level <= 20 && !charging
+        val left = if (charging) bm.computeChargeTimeRemaining() else -1L
+        val leftMin = if (left > 0) left / 60_000L else -1L
+        if (!changed("$size|$level|$charging|$low|$leftMin")) return
         val color = when {
             charging -> Palette.GREEN
             low -> Palette.RED
@@ -438,7 +443,6 @@ class BatteryWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Battery") 
         titleView.text = if (charging) "Charging" else if (low) "Battery low" else "Battery"
         headerIcon(if (charging) R.drawable.ic_bolt else R.drawable.ic_battery, if (charging || low) color else Palette.SILVER)
         glow(if (charging) Palette.GREEN else if (low) Palette.RED else 0)
-        val left = if (charging) bm.computeChargeTimeRemaining() else -1L
         state.text = when {
             level >= 100 -> "Fully charged"
             charging && left > 0 -> "Full in " + ScreenTime.format(left)
@@ -557,23 +561,26 @@ class StepsWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Steps") {
 
     override fun refresh() {
         val goal = Prefs.get(context).getInt(Prefs.STEP_GOAL, 6000)
+        val avail = Steps.available(context)
+        val allowed = Steps.allowed(context)
+        val s = Steps.today.coerceAtLeast(0)
+        if (!changed("$size|$goal|$avail|$allowed|$s")) return
         fit(stepsText)
         // The goal reached: a green glow for the rest of the day.
-        val reached = Steps.allowed(context) && Steps.today >= goal
+        val reached = allowed && Steps.today >= goal
         glow(if (reached) Palette.GREEN else 0, pulse = false)
         when {
-            !Steps.available(context) -> {
+            !avail -> {
                 stepsText.text = "…"
                 dots.fraction = 0f
                 sub.text = "This phone has no step sensor"
             }
-            !Steps.allowed(context) -> {
+            !allowed -> {
                 stepsText.text = "0"
                 dots.fraction = 0f
                 sub.text = "Tap to count your steps"
             }
             else -> {
-                val s = Steps.today.coerceAtLeast(0)
                 stepsText.text = String.format(java.util.Locale.getDefault(), "%,d", s)
                 dots.fraction = s / goal.toFloat()
                 sub.text = "${(s * 100 / goal).coerceAtMost(999)}% of ${String.format(java.util.Locale.getDefault(), "%,d", goal)}"
@@ -711,7 +718,7 @@ class ScreenTimeWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Screen 
                 gravity = Gravity.CENTER_VERTICAL
             }
             for ((pkg, _) in r.top) {
-                val app = AppRepo.apps.firstOrNull { it.pkg == pkg } ?: continue
+                val app = AppRepo.byPkg(pkg) ?: continue
                 row.addView(AppIconView(context, app, 24, false, liveGlass = false).apply {
                     setOnClickListener { actions.launchPackage(pkg, it) }
                 }, LayoutParams(dp(36), dp(34)))
@@ -723,7 +730,7 @@ class ScreenTimeWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Screen 
         val rows = if (size == HomeWidgets.LARGE) r.top.size else 2
         val max = r.top.firstOrNull()?.second?.coerceAtLeast(1L) ?: 1L
         for ((pkg, ms) in r.top.take(rows)) {
-            val app = AppRepo.apps.firstOrNull { it.pkg == pkg } ?: continue
+            val app = AppRepo.byPkg(pkg) ?: continue
             val line = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -760,6 +767,7 @@ class NoteWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Note") {
 
     override fun refresh() {
         val t = Prefs.get(context).getString(Prefs.NOTE, "").orEmpty()
+        if (!changed("$size|$t")) return
         note.text = t.ifEmpty { "Tap to write something" }
         note.setTextColor(if (t.isEmpty()) Palette.SILVER else Palette.INK)
         note.maxLines = when (size) {
@@ -1023,7 +1031,9 @@ class AnalogWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Clock") {
     }
 
     override fun refresh() {
-        face.invalidate()
+        val t = java.util.Calendar.getInstance()
+        val key = "${t.get(java.util.Calendar.HOUR_OF_DAY)}:${t.get(java.util.Calendar.MINUTE)}"
+        if (changed(key)) face.invalidate()
     }
 }
 
@@ -1076,7 +1086,10 @@ class MonthWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Month") {
     }
 
     override fun refresh() {
-        titleView.text = DateFormat.format("MMMM", Date())
+        val now = Date()
+        val key = DateFormat.format("yyyyMMdd", now).toString()
+        if (!changed(key)) return
+        titleView.text = DateFormat.format("MMMM", now)
         grid.invalidate()
     }
 }
@@ -1127,6 +1140,14 @@ class CountdownWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Countdow
     override fun refresh() {
         val p = Prefs.get(context)
         val at = p.getLong("cd_date", 0L)
+        val title = p.getString("cd_title", "").orEmpty()
+        val today = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        if (!changed("$size|$at|$title|$today")) return
         fit(days)
         if (at == 0L) {
             titleView.text = "Countdown"
@@ -1134,14 +1155,8 @@ class CountdownWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Countdow
             sub.text = "Tap to pick a date"
             return
         }
-        val today = java.util.Calendar.getInstance().apply {
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }.timeInMillis
         val n = Math.round((at - today) / 86_400_000.0).toInt()
-        titleView.text = p.getString("cd_title", "").orEmpty().ifEmpty { "Countdown" }
+        titleView.text = title.ifEmpty { "Countdown" }
         days.text = kotlin.math.abs(n).toString()
         sub.text = when {
             n == 0 -> "It's today"
@@ -1179,7 +1194,11 @@ class StorageWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Storage") 
         val total = st.totalBytes.toDouble()
         val free = st.availableBytes.toDouble()
         val used = ((total - free) / total).coerceIn(0.0, 1.0)
-        pct.text = "${(used * 100).toInt()}%"
+        val usedPct = (used * 100).toInt()
+        val freeGb = (free / 1e9).toInt()
+        val totalGb = (total / 1e9).toInt()
+        if (!changed("$size|$usedPct|$freeGb|$totalGb")) return
+        pct.text = "$usedPct%"
         fit(pct)
         dots.fraction = used.toFloat()
         dots.color = if (used > 0.9) Palette.RED else Palette.INK

@@ -65,11 +65,21 @@ object HaloLink {
     /** Halo answered recently, so it's running and its accessibility service can act. */
     fun alive(): Boolean = SystemClock.elapsedRealtime() - lastState < 10 * 60_000L && lastState > 0L
 
-    fun installed(c: Context): Boolean = try {
-        c.packageManager.getPackageInfo(HALO, 0)
-        true
-    } catch (_: PackageManager.NameNotFoundException) {
-        false
+    private var installedAt = 0L
+    private var installedCache = false
+
+    fun installed(c: Context): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (installedAt == 0L || now - installedAt > 30_000L) {
+            installedAt = now
+            installedCache = try {
+                c.packageManager.getPackageInfo(HALO, 0)
+                true
+            } catch (_: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
+        return installedCache
     }
 
     private val listeners = mutableListOf<() -> Unit>()
@@ -97,6 +107,11 @@ object HaloLink {
             }
         }
         command(c, "request_state")
+        // Preload cached last song cover off the main thread.
+        if (!cacheLoaded) {
+            val app = c.applicationContext
+            saver.execute { lastSong(app) }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -153,7 +168,9 @@ object HaloLink {
 
     // ----- The last song, remembered (so the music card isn't blank when nothing plays) -----
 
+    @Volatile
     private var cachedMusic: Music? = null
+    @Volatile
     private var cacheLoaded = false
     private var cacheKey = ""
 
@@ -163,6 +180,7 @@ object HaloLink {
     /** Saves happen one after another, in order (never an older song over a newer one). */
     private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    @Synchronized
     fun lastSong(c: Context): Music? {
         if (!cacheLoaded) {
             cacheLoaded = true
@@ -191,6 +209,7 @@ object HaloLink {
      * the cover is saved as soon as it arrives (players often send the name
      * first and the cover a moment later).
      */
+    @Synchronized
     private fun remember(c: Context, m: Music) {
         val k = "${m.title}|${m.artist}"
         cacheKey = k

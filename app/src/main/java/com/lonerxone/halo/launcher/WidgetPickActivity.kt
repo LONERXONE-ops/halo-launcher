@@ -27,6 +27,7 @@ class WidgetPickActivity : Activity() {
     private lateinit var host: AppWidgetHost
     private var pendingId = -1
     private var pendingInfo: AppWidgetProviderInfo? = null
+    private val io = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,7 +60,6 @@ class WidgetPickActivity : Activity() {
             text = "Widgets sit on your second page. Tap one to add it."
             setPadding(dp(6), 0, 0, dp(16))
         })
-        val io = Executors.newSingleThreadExecutor()
         for ((pkg, list) in byApp) {
             val appName = try {
                 pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
@@ -94,7 +94,7 @@ class WidgetPickActivity : Activity() {
                     } catch (_: Exception) {
                         null
                     }
-                    runOnUiThread { preview.setImageDrawable(d) }
+                    runOnUiThread { if (!isDestroyed && !isFinishing) preview.setImageDrawable(d) }
                 }
                 val texts = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -182,6 +182,11 @@ class WidgetPickActivity : Activity() {
             }
             REQ_CONFIGURE -> if (resultCode == RESULT_OK) done(id) else cancel(id)
         }
+    }
+
+    override fun onDestroy() {
+        io.shutdownNow()
+        super.onDestroy()
     }
 
     private fun done(id: Int) {

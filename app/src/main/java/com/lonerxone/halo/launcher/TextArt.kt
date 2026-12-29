@@ -142,7 +142,7 @@ abstract class TextArt(context: Context) : View(context) {
     /** In the Theme page's previews: draw as that theme, whatever the phone is using now. */
     var themeGlass: Boolean? = null
     private val follow = android.view.ViewTreeObserver.OnPreDrawListener {
-        if (glassNow && !preview) {
+        if (glassNow && !preview && isShown && Glass.backdrop != null) {
             val x = loc[0]
             val y = loc[1]
             getLocationInWindow(loc)

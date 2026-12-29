@@ -76,14 +76,20 @@ class AppIconView(
         }
 
     private var styleUsed = -1
-    private var accentUsed = 0
+    private var fadeAnim: ValueAnimator? = null
 
     init {
         contentDescription = app.label
         reload()
     }
 
-    /** Still drawn in the current icon style (and tint)? */
+    override fun onDetachedFromWindow() {
+        fadeAnim?.cancel()
+        fadeAnim = null
+        super.onDetachedFromWindow()
+    }
+
+    /** Still drawn in the current icon style? */
     fun isCurrent(): Boolean {
         val style = if (forceStyle >= 0) forceStyle else Icons.style(context)
         return style == styleUsed
@@ -92,6 +98,8 @@ class AppIconView(
     /** Show another app in this same view (the app list reuses views as you scroll). */
     fun rebind(a: App) {
         if (a.key == app.key && isCurrent()) return
+        fadeAnim?.cancel()
+        fadeAnim = null
         app = a
         contentDescription = a.label
         result = null
@@ -103,19 +111,28 @@ class AppIconView(
         val style = if (forceStyle >= 0) forceStyle else Icons.style(context)
         styleUsed = style
         val forApp = app
+        fadeAnim?.cancel()
+        fadeAnim = null
 
-        Icons.cachedOrDisk(context, forApp, style, px)?.let { result = it; fade = 1f; invalidate(); return }
+        Icons.cached(context, forApp, style, px)?.let { result = it; fade = 1f; invalidate(); return }
         fade = 0f
         invalidate()
-        Icons.load(context, forApp, style, px) { r ->
-            // Scrolled on to another app meanwhile: this icon isn't ours any more.
-            if (app.key != forApp.key) return@load
+        Icons.load(context, forApp, style, px) { r, fromDisk ->
+            // Scrolled on to another app or style meanwhile: this icon isn't ours any more.
+            if (app.key != forApp.key || styleUsed != style) return@load
             result = r
-            // Icons fade in as they finish loading instead of popping.
-            ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 220
+            if (fromDisk || !Prefs.animations(context) || !isAttachedToWindow) {
+                fade = 1f
+                invalidate()
+                return@load
+            }
+            // Freshly rendered icons fade in instead of popping.
+            fadeAnim?.cancel()
+            fadeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 200
                 addUpdateListener { fade = it.animatedValue as Float; invalidate() }
-            }.start()
+                start()
+            }
         }
     }
 
@@ -351,8 +368,10 @@ class BackgroundView(
      * Without this it kept the spot it had mid-animation: a grey strip down one side.
      */
     private val follow = android.view.ViewTreeObserver.OnPreDrawListener {
-        getLocationInWindow(now)
-        if (now[0] != drawnAt[0] || now[1] != drawnAt[1]) invalidate()
+        if (isShown && Glass.backdrop != null) {
+            getLocationInWindow(now)
+            if (now[0] != drawnAt[0] || now[1] != drawnAt[1]) invalidate()
+        }
         true
     }
 
