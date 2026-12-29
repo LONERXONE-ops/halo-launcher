@@ -31,9 +31,9 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Halo Launcher settings: a menu, and a page per topic, each showing a live
- * example of what it changes (the real clock in every style, your apps in
- * every icon style, the actual widgets, the dock as it will look).
+ * Halo Launcher settings, designed to match Halo's calm black settings pages:
+ * grouped dark cards, monochrome icon tiles, crisp transitions, per page
+ * Reset controls, and live previews on your real background.
  */
 class SettingsActivity : Activity() {
     private enum class Page(val title: String) {
@@ -53,28 +53,65 @@ class SettingsActivity : Activity() {
     private var downloading = -1f
     /** Where you were on each page, so going back never jumps to the top. */
     private val scrollMemory = HashMap<Page, Int>()
+    private val appsListener: () -> Unit = {
+        if (!isFinishing && !isDestroyed) {
+            heroCache = null
+            render()
+        }
+    }
+    private var registeredApps = false
+
+    // Halo palette tokens (pure black when Adaptive colour is off; subtly tinted when on).
+    private fun adaptiveOn() = Prefs.get(this).getInt(Prefs.ADAPTIVE, Palette.ADAPT_OFF) != Palette.ADAPT_OFF
+    private fun cardFill(): Int = if (adaptiveOn()) Palette.TILE else Color.rgb(17, 17, 19)
+    private fun cardFillSelected(): Int = if (adaptiveOn()) Palette.TILE2 else Color.rgb(28, 28, 31)
+    private fun tileBg(): Int = if (adaptiveOn()) Palette.GRAPHITE else Color.rgb(44, 44, 46)
+    private fun text2(): Int = if (adaptiveOn()) Palette.GREY else Color.rgb(142, 142, 150)
+    private val cardStroke = Color.argb(16, 255, 255, 255)
+    private val dividerColor = Color.argb(14, 255, 255, 255)
+
+    private fun pageFromIntent(i: Intent?): Page? = when (i?.getStringExtra("page")) {
+        "widgets" -> Page.WIDGETS
+        "weather" -> Page.WEATHER
+        "clock" -> Page.CLOCK
+        "theme" -> Page.THEME
+        "look" -> Page.LOOK
+        "dock" -> Page.DOCK
+        "icons" -> Page.ICONS
+        "drawer" -> Page.DRAWER
+        "gestures" -> Page.GESTURES
+        "motion" -> Page.MOTION
+        "halo" -> Page.HALO
+        "backup" -> Page.BACKUP
+        "updates" -> Page.UPDATES
+        "about" -> Page.ABOUT
+        else -> null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)
-        page = when (intent.getStringExtra("page")) {
-            "widgets" -> Page.WIDGETS
-            "weather" -> Page.WEATHER
-            "clock" -> Page.CLOCK
-            "theme" -> Page.THEME
-            "look" -> Page.LOOK
-            "dock" -> Page.DOCK
-            "icons" -> Page.ICONS
-            "gestures" -> Page.GESTURES
-            "motion" -> Page.MOTION
-            "updates" -> Page.UPDATES
-            else -> Page.MENU
-        }
+        page = pageFromIntent(intent) ?: Page.MENU
         if (AppRepo.apps.isEmpty()) {
-            AppRepo.addListener { render() }
+            registeredApps = true
+            AppRepo.addListener(appsListener)
             AppRepo.load(this)
         }
         check()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pageFromIntent(intent)?.let {
+            page = it
+            stale = true
+        }
+    }
+
+    override fun onDestroy() {
+        if (registeredApps) AppRepo.removeListener(appsListener)
+        super.onDestroy()
     }
 
     /** Something changed since the page was drawn (a setting, or coming back from elsewhere). */
@@ -115,6 +152,11 @@ class SettingsActivity : Activity() {
         stale = false
         drawnPalette = Palette.key
         live.clear()
+        window.decorView.setBackgroundColor(Color.BLACK)
+        window.insetsController?.setSystemBarsAppearance(
+            0,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+        )
         val same = shown == page
         shown?.let { old -> scroll?.let { scrollMemory[old] = it.scrollY } }
         // Same page: stay put. Back to the menu: return to where you were.
@@ -123,7 +165,7 @@ class SettingsActivity : Activity() {
         if (!same && page != Page.MENU) scrollMemory.remove(page)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(40))
+            setPadding(dp(16), 0, dp(16), dp(36))
         }
         header(col)
         explain(col)
@@ -148,8 +190,9 @@ class SettingsActivity : Activity() {
             // Fades out at the edges instead of cutting things off.
             isVerticalFadingEdgeEnabled = true
             setFadingEdgeLength((32 * resources.displayMetrics.density).toInt())
-            // Black, with a breath of your wallpaper's colour at the top (Adaptive colour).
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Palette.TILE2, Color.BLACK, Color.BLACK))
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(Color.BLACK)
             isVerticalScrollBarEnabled = false
             addView(col)
             setOnApplyWindowInsetsListener { v, insets ->
@@ -158,14 +201,17 @@ class SettingsActivity : Activity() {
                 insets
             }
         }
-        // One UI: the big title scrolls away and a small bar with the title fades in at the top.
+        // Subtle sticky header fades in once the big title scrolls away.
         val frame = FrameLayout(this)
         frame.addView(sv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(16), dp(8))
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(250, 0, 0, 0), Color.argb(235, 0, 0, 0), Color.argb(0, 0, 0, 0)))
+            setPadding(dp(12), 0, dp(16), dp(10))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(252, 0, 0, 0), Color.argb(232, 0, 0, 0), Color.argb(0, 0, 0, 0)),
+            )
             alpha = 0f
             visibility = View.INVISIBLE
         }
@@ -173,19 +219,23 @@ class SettingsActivity : Activity() {
             setImageResource(R.drawable.ic_back)
             imageTintList = ColorStateList.valueOf(Palette.INK)
             setPadding(dp(9), dp(9), dp(9), dp(9))
-            background = round(Palette.TILE2, dpf(19f))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(cardFill())
+            }
+            contentDescription = "Back"
             setOnClickListener { go(Page.MENU) }
         }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) })
         bar.addView(text(18f, Palette.INK, bold = true).apply { text = if (page == Page.MENU) "Halo Launcher" else page.title })
         frame.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         bar.setOnApplyWindowInsetsListener { v, insets ->
             val t = insets.getInsets(WindowInsets.Type.systemBars()).top
-            v.setPadding(v.paddingLeft, t + dp(6), v.paddingRight, dp(14))
+            v.setPadding(v.paddingLeft, t + dp(8), v.paddingRight, dp(14))
             insets
         }
         fun fade(y: Int) {
-            val start = (titleBottom - dp(70)).coerceAtLeast(dp(40))
-            val a = ((y - start) / dpf(46f)).coerceIn(0f, 1f)
+            val start = (titleBottom - dp(60)).coerceAtLeast(dp(40))
+            val a = ((y - start) / dpf(42f)).coerceIn(0f, 1f)
             bar.alpha = a
             bar.visibility = if (a > 0.01f) View.VISIBLE else View.INVISIBLE
             bar.translationY = -dpf(8f) * (1f - a)
@@ -203,12 +253,11 @@ class SettingsActivity : Activity() {
             }
         })
         if (!same && Prefs.animations(this)) {
-            // Pages slide in; their cards follow one after another.
+            // Crisp Halo slide between pages.
             val dir = if (page == Page.MENU) -1f else 1f
-            col.translationX = dpf(36f) * dir
             col.alpha = 0f
-            col.animate().translationX(0f).alpha(1f).setDuration(320).setInterpolator(DecelerateInterpolator(2.2f)).start()
-            if (page != Page.MENU) for (i in 0 until col.childCount) col.getChildAt(i).enter(60L + i * 35L, dpf(14f))
+            col.translationX = dpf(20f) * dir
+            col.animate().alpha(1f).translationX(0f).setDuration(170).setInterpolator(DecelerateInterpolator(2f)).start()
         }
         shown = page
     }
@@ -217,68 +266,153 @@ class SettingsActivity : Activity() {
     private var titleBottom = 0
 
     private fun header(col: LinearLayout) {
-        titleBottom = dp(260)
         if (page == Page.MENU) {
-            col.addView(ImageView(this).apply { setImageResource(R.drawable.logo_launcher) }, LinearLayout.LayoutParams(dp(76), dp(76)).apply {
+            // Halo home header: centred glowing logo, bold title, concise subtitle.
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(18)
-            })
-            col.addView(text(28f, Palette.INK, bold = true).apply {
+                setPadding(dp(6), dp(30), dp(6), dp(22))
+            }
+            box.addView(ImageView(this).apply { setImageResource(R.drawable.logo_launcher) }, LinearLayout.LayoutParams(dp(108), dp(108)))
+            box.addView(text(34f, Palette.INK, bold = true).apply {
                 text = "Halo Launcher"
                 gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, dp(2))
+                setPadding(0, dp(4), 0, 0)
             })
-            col.addView(text(13f, Palette.GREY).apply {
-                text = "Made by LONERXONE"
+            box.addView(text(14f, text2()).apply {
+                text = "Glass home screen for Halo"
                 gravity = Gravity.CENTER
-                setPadding(0, 0, 0, dp(18))
+                setPadding(0, dp(4), 0, 0)
             })
-            // Your home screen in small, as it looks right now (kept between visits).
-            val key = heroKey()
-            val hero = heroCache?.takeIf { heroCacheKey == key } ?: preview(glass = Glass.enabled(this), small = false).also {
-                heroCache = it
-                heroCacheKey = key
-            }
-            (hero.parent as? ViewGroup)?.removeView(hero)
-            col.addView(hero, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210)).apply { bottomMargin = dp(14) })
-            titleBottom = dp(150)
-            searchBox(col)
+            col.addView(box)
+            titleBottom = dp(180)
             return
+        }
+        // Halo subpage header: round back button on left, optional Reset pill on right, big left title.
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(14), dp(6), dp(20))
         }
         val back = ImageView(this).apply {
             setImageResource(R.drawable.ic_back)
             imageTintList = ColorStateList.valueOf(Palette.INK)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = round(Palette.TILE2, dpf(21f))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(cardFill())
+            }
+            contentDescription = "Back"
+            isClickable = true
             setOnClickListener { go(Page.MENU) }
         }
-        col.addView(back, LinearLayout.LayoutParams(dp(42), dp(42)).apply { topMargin = dp(10) })
-        // Like Halo: the page's colour tile, a big title and one short line under it.
-        val (icon, key) = pageIcon()
-        val tc = tileColour(key)
-        // One UI: a tall, calm space with the big title low in it, easy to reach.
-        val tall = (resources.displayMetrics.heightPixels * 0.2f).toInt().coerceAtLeast(dp(120))
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            minimumHeight = tall
-            setPadding(dp(4), dp(20), dp(4), dp(22))
+        val top = FrameLayout(this)
+        top.addView(back, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.START or Gravity.CENTER_VERTICAL))
+        val keys = resetKeys(page)
+        if (keys.isNotEmpty()) {
+            val reset = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), 0, dp(14), 0)
+                background = round(cardFill(), dpf(21f)).apply { setStroke(dp(1), cardStroke) }
+                addView(ImageView(this@SettingsActivity).apply {
+                    setImageResource(R.drawable.ic_reset)
+                    imageTintList = ColorStateList.valueOf(Palette.INK)
+                }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
+                addView(text(13.5f, Palette.INK, bold = true).apply { text = "Reset" })
+                isClickable = true
+                contentDescription = "Reset this page to default"
+                setOnClickListener { v ->
+                    v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(70).withEndAction {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                    }.start()
+                    confirmPageReset(page, keys)
+                }
+            }
+            top.addView(reset, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42), Gravity.END or Gravity.CENTER_VERTICAL))
         }
-        titleBottom = dp(42) + tall
-        head.addView(ImageView(this).apply {
-            setImageResource(icon)
-            imageTintList = if (icon == R.drawable.ic_halo) null else ColorStateList.valueOf(Color.WHITE)
-            setPadding(dp(11), dp(11), dp(11), dp(11))
-            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(lighten(tc), tc)).apply { cornerRadius = dpf(16f) }
-        }, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(16) })
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(text(32f, Palette.INK, bold = true).apply { text = page.title })
-        subtitle()?.let { st -> texts.addView(text(14f, Palette.GREY, lines = 2).apply {
-            text = st
-            setPadding(0, dp(2), 0, 0)
-        }) }
-        head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        col.addView(head)
+        box.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { bottomMargin = dp(34) })
+        box.addView(text(30f, Palette.INK, bold = true).apply { text = page.title })
+        subtitle()?.let { st ->
+            box.addView(text(14f, text2(), lines = 2).apply {
+                text = st
+                setPadding(0, dp(4), 0, 0)
+            })
+        }
+        col.addView(box)
+        titleBottom = dp(145)
+    }
+
+    /** The settings each page owns (what its Reset button restores). */
+    private fun resetKeys(p: Page): List<String> = when (p) {
+        Page.THEME -> listOf(Prefs.THEME, Prefs.GLASS_DISPERSE, Prefs.ADAPTIVE)
+        Page.CLOCK -> listOf(
+            Prefs.CLOCK_FACE, Prefs.CLOCK_STYLE, Prefs.CLOCK_LAYOUT, Prefs.CLOCK_ALIGN, Prefs.CLOCK_COLOR,
+            Prefs.CLOCK_GLASS, Prefs.DATE_STYLE, Prefs.CLOCK_HOURS, Prefs.CLOCK_ZERO, Prefs.CLOCK_SEP,
+            Prefs.CLOCK_TWOTONE, Prefs.CLOCK_SHADOW,
+        )
+        Page.MOTION -> listOf(Prefs.ANIMATIONS, Prefs.OPEN_ANIM, Prefs.PAGE_EFFECT)
+        Page.ICONS -> listOf(Prefs.ICON_STYLE, Prefs.ICON_PACK, Prefs.SHOW_LABELS, Prefs.HOME_ICON_SIZE)
+        Page.DOCK -> listOf(Prefs.DOCK_STYLE, Prefs.DOCK_BADGES)
+        Page.DRAWER -> listOf(Prefs.DRAWER_LAYOUT, Prefs.DRAWER_COLS, Prefs.DRAWER_NAMES, Prefs.DRAWER_SIZE, Prefs.DRAWER_ORDER)
+        Page.GESTURES -> listOf(Prefs.EDIT_HOLD, Prefs.SWIPE_DOWN, Prefs.DOUBLE_TAP_LOCK)
+        Page.WEATHER -> listOf(Prefs.FAHRENHEIT, Prefs.STEP_GOAL)
+        else -> emptyList()
+    }
+
+    private fun confirmPageReset(p: Page, keys: List<String>) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Reset ${p.title}?")
+            .setMessage("Everything on this page goes back to how it was when you installed Halo Launcher. Other pages stay as they are.")
+            .setPositiveButton("Reset") { _, _ ->
+                val e = Prefs.get(this).edit()
+                keys.forEach { e.remove(it) }
+                e.apply()
+                when (p) {
+                    Page.THEME -> {
+                        Palette.adapt(this)
+                        Glass.updateLight(this)
+                        Icons.forgetAll()
+                    }
+                    Page.ICONS -> Icons.forgetAll()
+                    Page.WEATHER -> Weather.invalidate(this)
+                    else -> Unit
+                }
+                heroCache = null
+                Toast.makeText(this, "${p.title} is back to default", Toast.LENGTH_SHORT).show()
+                render()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmResetAll() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Back to default settings?")
+            .setMessage("Every Halo Launcher setting goes back to default. Your saved wallpapers and chosen photos stay.")
+            .setPositiveButton("Reset") { _, _ ->
+                val p = Prefs.get(this)
+                val keep = listOf(Prefs.HERO_PIC, PhotoWidget.KEY, Prefs.ONBOARDED, Prefs.WIDGETS)
+                val saved = keep.associateWith { p.all[it] }
+                val e = p.edit().clear()
+                for ((k, v) in saved) when (v) {
+                    is Long -> e.putLong(k, v)
+                    is Int -> e.putInt(k, v)
+                    is Boolean -> e.putBoolean(k, v)
+                    is String -> e.putString(k, v)
+                    is Set<*> -> e.putStringSet(k, v.filterIsInstance<String>().toSet())
+                }
+                e.commit()
+                HomeLayout.forget()
+                Icons.forgetAll()
+                Glass.updateLight(this)
+                Palette.adapt(this)
+                Weather.invalidate(this)
+                heroCache = null
+                Toast.makeText(this, "Halo Launcher is back to default settings", Toast.LENGTH_SHORT).show()
+                render()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /**
@@ -290,15 +424,15 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(10), 0)
-            background = round(Palette.TILE, dpf(24f)).apply { setStroke(dp(1), Color.argb(16, 255, 255, 255)) }
+            background = round(cardFill(), dpf(24f)).apply { setStroke(dp(1), cardStroke) }
         }
         box.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_search)
-            imageTintList = ColorStateList.valueOf(Palette.GREY)
+            imageTintList = ColorStateList.valueOf(text2())
         }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) })
         val field = EditText(this).apply {
             hint = "Search settings"
-            setHintTextColor(Palette.GREY)
+            setHintTextColor(text2())
             setTextColor(Palette.INK)
             textSize = 15f
             background = null
@@ -306,7 +440,7 @@ class SettingsActivity : Activity() {
             setPadding(0, 0, 0, 0)
         }
         box.addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(10) })
+        col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(12) })
         val results = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -380,93 +514,70 @@ class SettingsActivity : Activity() {
         else -> null
     }
 
-    /**
-     * Each section's tile colour, shaded by your wallpaper: with Adaptive
-     * colour on Rich or Vivid the tiles become a family of your wallpaper's
-     * colour; otherwise each keeps its own colour with a touch of it.
-     */
-    private fun tileColour(key: String): Int {
-        val base = tileColours[key] ?: return Palette.GRAPHITE
-        val wc = Glass.wallColor(this) ?: return base
-        val mode = Prefs.get(this).getInt(Prefs.ADAPTIVE, Palette.ADAPT_OFF)
-        val wh = FloatArray(3)
-        Color.colorToHSV(wc, wh)
-        if (mode >= Palette.ADAPT_RICH && wh[1] > 0.12f) {
-            val i = tileColours.keys.indexOf(key).coerceAtLeast(0)
-            val hsv = floatArrayOf((wh[0] + ((i % 5) - 2) * 14f + 360f) % 360f, 0.55f + (i % 3) * 0.08f, 0.82f - (i % 4) * 0.06f)
-            return Color.HSVToColor(hsv)
-        }
-        val f = if (mode == Palette.ADAPT_OFF) 0.18f else 0.3f
-        return Color.rgb(
-            (Color.red(base) + (Color.red(wc) - Color.red(base)) * f).toInt(),
-            (Color.green(base) + (Color.green(wc) - Color.green(base)) * f).toInt(),
-            (Color.blue(base) + (Color.blue(wc) - Color.blue(base)) * f).toInt(),
-        )
-    }
-
-    /** The menu icon and colour of the page being shown. */
-    private fun pageIcon(): Pair<Int, String> = when (page) {
-        Page.THEME -> R.drawable.ic_glass to "Theme"
-        Page.LOOK -> R.drawable.ic_image to "Background"
-        Page.CLOCK -> R.drawable.ic_clock to "Clock & date"
-        Page.MOTION -> R.drawable.ic_gesture to "Animations"
-        Page.ICONS -> R.drawable.ic_apps to "Icons"
-        Page.DOCK -> R.drawable.ic_dock to "Dock"
-        Page.WIDGETS -> R.drawable.ic_widgets to "Widgets"
-        Page.DRAWER -> R.drawable.ic_apps to "App list"
-        Page.GESTURES -> R.drawable.ic_gesture to "Gestures"
-        Page.WEATHER -> R.drawable.w_sun to "Weather"
-        Page.HALO -> R.drawable.ic_halo to "Halo"
-        Page.BACKUP -> R.drawable.ic_arrow_down to "Backup & restore"
-        Page.UPDATES -> R.drawable.ic_update to "Updates"
-        else -> R.drawable.ic_info to "About"
-    }
-
     // =====================================================================
     // Menu
     // =====================================================================
 
     private fun menuPage(col: LinearLayout) {
+        // Hero preview card, styled like Halo's home card.
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(cardFill(), dpf(24f)).apply { setStroke(dp(1), cardStroke) }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        val key = heroKey()
+        val hero = heroCache?.takeIf { heroCacheKey == key } ?: preview(glass = Glass.enabled(this), small = false).also {
+            heroCache = it
+            heroCacheKey = key
+        }
+        (hero.parent as? ViewGroup)?.removeView(hero)
+        heroCard.addView(hero, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(208)))
         if (!isDefault()) {
-            col.addView(button("Make it my home screen") {
+            heroCard.addView(button("Make it my home screen") {
                 try {
                     startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
                 } catch (_: Exception) {
                     startActivity(Intent(Settings.ACTION_SETTINGS))
                 }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { bottomMargin = dp(12) })
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(12) })
         }
-        // A new version: a bright card on top. Otherwise it's a row under Use.
+        col.addView(heroCard)
+        gap(col, 12)
+
+        // Bright alert card only when an update is ready, just like Halo.
         val rel = latest
         if (rel != null && rel.build > Updater.buildOf(version())) {
-            col.addView(group(nav(R.drawable.ic_update, "Updates", "${rel.tag} is out · see what's new") { go(Page.UPDATES) }))
+            col.addView(group(alertNav(R.drawable.ic_update, "${rel.tag} is out", "Tap to download and install") { go(Page.UPDATES) }))
+            gap(col, 12)
         } else if (latest == null && updateStatus == "Not checked yet") {
             window.decorView.post { check() }
         }
-        section(col, "Home screen")
+
+        searchBox(col)
+
         col.addView(group(
             nav(R.drawable.ic_glass, "Theme", if (Glass.enabled(this)) "Liquid Glass" else "Solid") { go(Page.THEME) },
             nav(R.drawable.ic_image, "Wallpapers", "Browse, search, your photos, change daily") { startActivity(Intent(this, WallpaperActivity::class.java)) },
-            nav(R.drawable.ic_gesture, "Animations", Motion.OPEN_NAMES.getOrElse(Motion.open(this)) { "Zoom" } + " · " + Motion.PAGE_NAMES.getOrElse(Motion.page(this)) { "Depth" }) { go(Page.MOTION) },
             nav(R.drawable.ic_image, "Background", if (Prefs.get(this).getLong(Prefs.HERO_PIC, 0L) != 0L) "Your picture" else "Your wallpaper") { go(Page.LOOK) },
             nav(R.drawable.ic_clock, "Clock & date", ClockFaces.current(this).name) { go(Page.CLOCK) },
             nav(R.drawable.ic_apps, "Icons", (Icons.NAMES[Icons.style(this)] ?: "Normal") + IconPacks.current(this).let { p -> if (p.isEmpty()) "" else " · " + (IconPacks.installed(this).firstOrNull { it.pkg == p }?.label ?: "icon pack") }) { go(Page.ICONS) },
-            nav(R.drawable.ic_apps, "App list", (if (Prefs.get(this).getInt(Prefs.DRAWER_LAYOUT, 0) == 1) "Horizontal" else "Vertical") + " · " + (if (Prefs.get(this).getInt(Prefs.DRAWER_COLS, 0) == 1) "5" else "4") + " across") { go(Page.DRAWER) },
             nav(R.drawable.ic_dock, "Dock", "${Prefs.list(this, Prefs.DOCK).size.takeIf { it > 0 } ?: 5} apps · " + DockBar.NAMES.getOrElse(DockBar.style(this)) { "Glass" }) { go(Page.DOCK) },
-            nav(R.drawable.ic_widgets, "Widgets", "${HomeWidgets.ALL.count { Prefs.widgetOn(this, it.id) }} on page 2") { go(Page.WIDGETS) },
         ))
-        section(col, "Use")
+        gap(col, 12)
         col.addView(group(
-            nav(R.drawable.ic_gesture, "Gestures", "Swipe, double-tap, long-press") { go(Page.GESTURES) },
+            nav(R.drawable.ic_gesture, "Animations", Motion.OPEN_NAMES.getOrElse(Motion.open(this)) { "Zoom" } + " · " + Motion.PAGE_NAMES.getOrElse(Motion.page(this)) { "Depth" }) { go(Page.MOTION) },
+            nav(R.drawable.ic_apps, "App list", (if (Prefs.get(this).getInt(Prefs.DRAWER_LAYOUT, 0) == 1) "Horizontal" else "Vertical") + " · " + (if (Prefs.get(this).getInt(Prefs.DRAWER_COLS, 0) == 1) "5" else "4") + " across") { go(Page.DRAWER) },
+            nav(R.drawable.ic_widgets, "Widgets", "${HomeWidgets.ALL.count { Prefs.widgetOn(this, it.id) }} on home screen") { go(Page.WIDGETS) },
+            nav(R.drawable.ic_gesture, "Gestures", "Swipe, double tap, press and hold") { go(Page.GESTURES) },
             nav(R.drawable.w_sun, "Weather", Prefs.get(this).getString(Prefs.WEATHER_CITY, "").orEmpty().ifEmpty { if (Weather.locationAllowed(this)) "Your location" else "Not set" }) { go(Page.WEATHER) },
-            nav(R.drawable.ic_halo, "Halo", if (HaloLink.alive()) "Linked" else if (HaloLink.installed(this)) "Not running" else "Not installed") { go(Page.HALO) },
-            nav(R.drawable.ic_arrow_down, "Backup & restore", "Keep your whole setup in a file") { go(Page.BACKUP) },
             nav(R.drawable.ic_eye_off, "Hidden apps", "${Prefs.list(this, Prefs.HIDDEN).size} hidden") {
                 startActivity(Intent(this, PickAppsActivity::class.java).putExtra("key", Prefs.HIDDEN).putExtra("max", 0))
             },
         ))
-        section(col, "")
+        gap(col, 12)
         col.addView(group(
+            nav(R.drawable.ic_halo, "Halo", if (HaloLink.alive()) "Linked" else if (HaloLink.installed(this)) "Not running" else "Not installed") { go(Page.HALO) },
+            nav(R.drawable.ic_arrow_down, "Backup & restore", "Keep your whole setup in a file") { go(Page.BACKUP) },
             nav(R.drawable.ic_info, "Take the tour", "How Halo Launcher works, and what every setting does") {
                 startActivity(Intent(this, OnboardingActivity::class.java))
             },
@@ -476,8 +587,35 @@ class SettingsActivity : Activity() {
                 updateStatus == "You're up to date" -> "up to date"
                 else -> updateStatus.lowercase()
             }) { go(Page.UPDATES) },
-            nav(R.drawable.ic_info, "About", "Credits and licences") { go(Page.ABOUT) },
+            nav(R.drawable.ic_info, "About", "Creator, privacy, credits") { go(Page.ABOUT) },
         ))
+        credit(col)
+    }
+
+    private fun gap(col: LinearLayout, h: Int = 12) {
+        col.addView(View(this), LinearLayout.LayoutParams(1, dp(h)))
+    }
+
+    private fun credit(col: LinearLayout) {
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(34), 0, dp(6))
+        }
+        c.addView(text(14f, Palette.INK, bold = true).apply {
+            text = "Made by LONERXONE"
+            gravity = Gravity.CENTER
+        })
+        c.addView(text(12f, text2()).apply {
+            text = "Halo Launcher v${version()} · open source"
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, dp(12))
+        })
+        c.addView(statusChip("github.com/LONERXONE-ops/halo-launcher", Palette.INK).apply {
+            isClickable = true
+            setOnClickListener { open("https://github.com/LONERXONE-ops/halo-launcher") }
+        })
+        col.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private var ringView: UpdateRing? = null
@@ -500,7 +638,7 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(20), dp(26), dp(20), dp(20))
-            background = round(Palette.TILE, dpf(24f)).apply { setStroke(dp(1), Color.argb(16, 255, 255, 255)) }
+            background = round(cardFill(), dpf(24f)).apply { setStroke(dp(1), cardStroke) }
         }
         val ringBox = FrameLayout(this)
         val ring = UpdateRing(this).apply {
@@ -566,7 +704,7 @@ class SettingsActivity : Activity() {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(20), dp(18), dp(20), dp(16))
-                background = round(Palette.TILE, dpf(24f)).apply { setStroke(dp(1), Color.argb(16, 255, 255, 255)) }
+                background = round(cardFill(), dpf(24f)).apply { setStroke(dp(1), cardStroke) }
             }
             if (headline.isNotEmpty()) box.addView(text(16f, Palette.INK, bold = true, lines = 3).apply {
                 text = headline
@@ -616,7 +754,7 @@ class SettingsActivity : Activity() {
                 haloChecking = false
                 if (r is Updater.Check.Ok) {
                     haloLatest = r.release
-                    if (page == Page.UPDATES) render()
+                    if (!isFinishing && !isDestroyed && page == Page.UPDATES) render()
                 }
             }
         }
@@ -783,7 +921,10 @@ class SettingsActivity : Activity() {
             } catch (_: Throwable) {
                 false
             }
-            runOnUiThread { Toast.makeText(this, if (ok) "Wallpaper set" else "Couldn't set the wallpaper", Toast.LENGTH_SHORT).show() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                Toast.makeText(this, if (ok) "Wallpaper set" else "Couldn't set the wallpaper", Toast.LENGTH_SHORT).show()
+            }
         }.start()
     }
 
@@ -964,27 +1105,27 @@ class SettingsActivity : Activity() {
         val wide = names.size > 4
         val track = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            background = round(Palette.TILE, dpf(22f)).apply { setStroke(dp(1), Color.argb(16, 255, 255, 255)) }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = round(Color.argb(20, 255, 255, 255), dpf(18f))
         }
         val views = ArrayList<TextView>()
         fun style(v: TextView, on: Boolean) {
-            v.setTextColor(if (on) Color.BLACK else Palette.SILVER)
-            v.background = if (on) round(Palette.INK, dpf(18f)) else null
+            v.setTextColor(if (on) Color.BLACK else Palette.INK)
+            v.background = if (on) round(Color.WHITE, dpf(15f)) else null
         }
         for ((i, name) in names.withIndex()) {
-            val v = text(13f, Palette.SILVER, bold = true).apply {
+            val v = text(13.5f, Palette.INK, bold = true).apply {
                 text = name
                 gravity = Gravity.CENTER
-                setPadding(dp(if (wide) 14 else 4), dp(10), dp(if (wide) 14 else 4), dp(10))
-                pressable()
+                setPadding(dp(if (wide) 14 else 4), dp(9), dp(if (wide) 14 else 4), dp(9))
                 setOnClickListener {
                     Prefs.get(this@SettingsActivity).edit().putInt(key, i).apply()
+                    it.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     if (inPlace) {
                         for ((k, o) in views.withIndex()) style(o, k == i)
-                        it.scaleX = 0.92f
-                        it.scaleY = 0.92f
-                        it.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(android.view.animation.OvershootInterpolator(2.4f)).start()
+                        it.animate().scaleX(0.92f).scaleY(0.92f).setDuration(60).withEndAction {
+                            it.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                        }.start()
                         refreshLive()
                         stale = false
                     } else {
@@ -1023,8 +1164,8 @@ class SettingsActivity : Activity() {
         // A live demo of the page effect: two mini pages you can scrub.
         val demo = stage(dpf(20f))
         val pages = listOf(
-            LinearLayout(this).apply { background = round(Palette.TILE2, dpf(14f)) },
-            LinearLayout(this).apply { background = round(Palette.GRAPHITE, dpf(14f)) },
+            LinearLayout(this).apply { background = round(cardFillSelected(), dpf(14f)) },
+            LinearLayout(this).apply { background = round(tileBg(), dpf(14f)) },
         )
         val track = FrameLayout(this)
         for (p in pages) track.addView(p, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(dp(20), dp(18), dp(20), dp(18)) })
@@ -1187,19 +1328,19 @@ class SettingsActivity : Activity() {
         val cur = Prefs.get(this).getInt(key, def)
         val track = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            background = round(Palette.TILE, dpf(22f)).apply { setStroke(dp(1), Color.argb(16, 255, 255, 255)) }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = round(Color.argb(20, 255, 255, 255), dpf(18f))
         }
         for ((i, name) in names.withIndex()) {
             val on = i == cur
-            track.addView(text(13.5f, if (on) Color.BLACK else Palette.SILVER, bold = true).apply {
+            track.addView(text(13.5f, if (on) Color.BLACK else Palette.INK, bold = true).apply {
                 text = name
                 gravity = Gravity.CENTER
-                setPadding(0, dp(10), 0, dp(10))
-                background = if (on) round(Palette.INK, dpf(18f)) else null
-                pressable()
+                setPadding(0, dp(9), 0, dp(9))
+                background = if (on) round(Color.WHITE, dpf(15f)) else null
                 setOnClickListener {
                     if (!on) {
+                        it.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         Prefs.get(this@SettingsActivity).edit().putInt(key, i).apply()
                         render()
                     }
@@ -1211,8 +1352,8 @@ class SettingsActivity : Activity() {
 
     /**
      * The icon center. On top, your home screen in small: eight apps and a
-     * dock, drawn in the look, size and names you've picked. Then the four
-     * looks as cards (two by two), size as one segmented control, names,
+     * dock, drawn in the look, size and names you've picked. Then the three
+     * looks as option cards, size as one segmented control, names,
      * your icon packs as tiles, and free packs to get.
      */
     private fun iconsPage(col: LinearLayout) {
@@ -1253,66 +1394,59 @@ class SettingsActivity : Activity() {
         st.addView(home, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(st, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        // The three looks
+        // The three looks as Halo style option cards (zero orphan slot).
         section(col, "Look")
         val about = mapOf(
             Icons.ORIGINAL to "As each app draws it",
-            Icons.GLASS to "Colour symbol on glass",
-            Icons.MONO to "Just the white symbol",
+            Icons.GLASS to "Colour symbol on live glass",
+            Icons.MONO to "Clean white symbol",
         )
         val order = listOf(Icons.ORIGINAL, Icons.GLASS, Icons.MONO)
-        for (pair in order.chunked(2)) {
-            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((n, i) in pair.withIndex()) {
-                val on = style == i
-                val card = FrameLayout(this).apply {
-                    background = round(if (on) Palette.TILE2 else Palette.TILE, dpf(22f)).apply { setStroke(dp(2), if (on) Palette.INK else Color.argb(16, 255, 255, 255)) }
-                    pressable()
-                    setOnClickListener {
-                        it.bounce()
-                        p.edit().putInt(Prefs.ICON_STYLE, i).apply()
-                        Icons.forgetAll()
-                        render()
-                    }
+        for (i in order) {
+            val on = style == i
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(12), dp(16), dp(12))
+                background = round(if (on) cardFillSelected() else cardFill(), dpf(24f)).apply {
+                    setStroke(dp(if (on) 2 else 1), if (on) Palette.INK else cardStroke)
                 }
-                val inner = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(8), dp(8), dp(8), dp(12))
+                isClickable = true
+                setOnClickListener {
+                    it.animate().scaleX(0.97f).scaleY(0.97f).setDuration(80).withEndAction {
+                        it.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(2.5f)).start()
+                    }.start()
+                    p.edit().putInt(Prefs.ICON_STYLE, i).apply()
+                    Icons.forgetAll()
+                    render()
                 }
-                val mini = stage(dpf(16f))
-                val trio = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
-                    setPadding(dp(2), dp(10), dp(2), dp(10))
-                }
-                for (a in samples.take(3)) trio.addView(AppIconView(this, a, 36, false, forceStyle = i, liveGlass = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                mini.addView(trio)
-                inner.addView(mini, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                inner.addView(text(14.5f, Palette.INK, bold = true).apply {
-                    text = Icons.NAMES[i]
-                    setPadding(dp(6), dp(10), 0, 0)
-                })
-                inner.addView(text(12f, Palette.GREY).apply {
-                    text = about[i].orEmpty() + if (followTheme && on) ", from your theme" else ""
-                    setPadding(dp(6), dp(2), 0, 0)
-                })
-                card.addView(inner)
-                // The chosen one gets a check in its corner.
-                if (on) card.addView(ImageView(this).apply {
-                    setImageResource(R.drawable.ic_check)
-                    imageTintList = ColorStateList.valueOf(Color.BLACK)
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        shape = android.graphics.drawable.GradientDrawable.OVAL
-                        setColor(Palette.INK)
-                    }
-                }, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP or Gravity.END).apply {
-                    topMargin = dp(14)
-                    rightMargin = dp(14)
-                })
-                line.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (n > 0) marginStart = dp(10) })
             }
-            col.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+            val mini = stage(dpf(14f))
+            val trio = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+            }
+            for (a in samples.take(3)) trio.addView(AppIconView(this, a, 28, false, forceStyle = i, liveGlass = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            mini.addView(trio)
+            card.addView(mini, LinearLayout.LayoutParams(dp(116), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(14) })
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(text(16f, Palette.INK, bold = true).apply { text = Icons.NAMES[i] })
+            texts.addView(text(12.5f, text2(), lines = 2).apply {
+                text = about[i].orEmpty() + if (followTheme && on) " · from theme" else ""
+                setPadding(0, dp(2), 0, 0)
+            })
+            card.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(ImageView(this).apply {
+                setImageResource(if (on) R.drawable.ic_check else 0)
+                imageTintList = ColorStateList.valueOf(Color.BLACK)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    if (on) setColor(Palette.INK) else setStroke(dp(2), Color.argb(70, 255, 255, 255))
+                }
+            }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginStart = dp(10) })
+            col.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
         }
 
         // Size and names
@@ -1333,7 +1467,9 @@ class SettingsActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(10), dp(14), dp(10), dp(12))
-                background = round(if (using) Palette.TILE2 else Palette.TILE, dpf(20f)).apply { setStroke(dp(2), if (using) Palette.INK else Color.argb(16, 255, 255, 255)) }
+                background = round(if (using) cardFillSelected() else cardFill(), dpf(20f)).apply {
+                    setStroke(dp(if (using) 2 else 1), if (using) Palette.INK else cardStroke)
+                }
                 pressable()
                 setOnClickListener {
                     it.bounce()
@@ -1345,7 +1481,7 @@ class SettingsActivity : Activity() {
                     setImageResource(R.drawable.ic_apps)
                     imageTintList = ColorStateList.valueOf(Palette.INK)
                     setPadding(dp(8), dp(8), dp(8), dp(8))
-                    background = round(Palette.GRAPHITE, dpf(12f))
+                    background = round(tileBg(), dpf(12f))
                 }
             }, LinearLayout.LayoutParams(dp(42), dp(42)))
             t.addView(text(12f, Palette.INK, bold = true).apply {
@@ -1429,13 +1565,13 @@ class SettingsActivity : Activity() {
             packStatus = if (f >= 1f) "Confirm the install of ${src.name}, then tap Use" else "Downloading ${src.name} ${(f * 100).toInt()}%"
             // Redraw the page every 10%, not every percent (that made it flicker).
             val step = if (f >= 1f) 100 else (f * 10).toInt()
-            if (step != lastStep && page == Page.ICONS) {
+            if (step != lastStep && !isFinishing && !isDestroyed && page == Page.ICONS) {
                 lastStep = step
                 render()
             }
         }, failed = { msg ->
             packStatus = "Couldn't get ${src.name}: ${msg.take(60)}"
-            if (page == Page.ICONS) render()
+            if (!isFinishing && !isDestroyed && page == Page.ICONS) render()
         }, resolve = { IconPacks.latestApk(src)?.first })
     }
 
@@ -1490,7 +1626,9 @@ class SettingsActivity : Activity() {
         for (mode in 0..1) {
             val on = mode == cur
             val card = FrameLayout(this).apply {
-                background = round(if (on) Palette.TILE2 else Palette.TILE, dpf(24f)).apply { setStroke(dp(2), if (on) Palette.INK else Color.argb(16, 255, 255, 255)) }
+                background = round(if (on) cardFillSelected() else cardFill(), dpf(24f)).apply {
+                    setStroke(dp(if (on) 2 else 1), if (on) Palette.INK else cardStroke)
+                }
                 pressable()
                 setOnClickListener {
                     it.bounce()
@@ -1714,7 +1852,7 @@ class SettingsActivity : Activity() {
             val size = HomeWidgets.sizeOf(this, spec.id)
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = round(Color.rgb(10, 10, 11), dpf(26f))
+                background = round(cardFill(), dpf(24f)).apply { setStroke(dp(1), cardStroke) }
                 setPadding(dp(12), dp(12), dp(12), dp(6))
             }
             // The widget, live, on your background, at its size.
@@ -1834,7 +1972,7 @@ class SettingsActivity : Activity() {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = round(Palette.TILE, dpf(24f))
+            background = round(cardFill(), dpf(24f)).apply { setStroke(dp(1), cardStroke) }
             setPadding(dp(18), dp(22), dp(18), dp(18))
         }
         c.addView(ImageView(this).apply { setImageResource(R.drawable.ic_halo) }, LinearLayout.LayoutParams(dp(72), dp(72)))
@@ -1890,38 +2028,58 @@ class SettingsActivity : Activity() {
 
     private fun aboutPage(col: LinearLayout) {
         col.addView(group(
-            row("Made by LONERXONE", "github.com/LONERXONE-ops/halo-launcher", chevron()) { open("https://github.com/LONERXONE-ops/halo-launcher") },
-            info(R.drawable.ic_info, "Ideas from", "Kvaesitso, Lawnchair, Olauncher, KISS, Niagara, Nothing Launcher and Apple's widget guidelines"),
-            info(R.drawable.ic_info, "Fonts", "Inter, Doto, Graduate and Anton, under the SIL Open Font License"),
-            info(R.drawable.ic_info, "Weather", "Open-Meteo.com"),
+            infoRow("Creator", "LONERXONE"),
+            row("Source code", "github.com/LONERXONE-ops/halo-launcher", chevron()) { open("https://github.com/LONERXONE-ops/halo-launcher") },
+            infoRow("Works on", "Android 11 and newer. Built to feel at home beside Halo."),
+            infoRow("Privacy", "Halo Launcher keeps your layout, notes and photos on your phone. It only talks to the internet for weather, wallpapers, icon pack downloads and update checks."),
+            infoRow("Thanks", "Ideas from Kvaesitso, Lawnchair, Olauncher, KISS, Niagara, Nothing Launcher and Apple widget guidelines."),
+            infoRow("Fonts", "Inter, Doto, Graduate, Anton and bundled clock faces under the SIL Open Font License."),
+            infoRow("Weather", "Open Meteo (open-meteo.com)"),
         ))
+        section(col, "Start over")
+        col.addView(group(
+            alertNav(R.drawable.ic_reset, "Reset everything", "Every setting back to default. Your saved wallpapers and chosen photos stay.", tileColor = Palette.RED, iconColor = Color.WHITE) {
+                confirmResetAll()
+            },
+        ))
+        credit(col)
     }
 
     // =====================================================================
-    // Building blocks
+    // Building blocks (Halo style)
     // =====================================================================
 
-    /** A small grey line of help, like Halo's footnotes. */
+    private fun infoRow(title: String, summary: String): View = row(title, summary, null) {}.apply { isClickable = false }
+
+    /** A small grey line of help, matching Halo's footnotes. */
     private fun note(col: LinearLayout, t: String) {
-        col.addView(text(12.5f, Palette.GREY, lines = 6).apply {
+        if (t.isEmpty()) {
+            gap(col, 10)
+            return
+        }
+        col.addView(text(12.5f, text2(), lines = 6).apply {
             text = t
             setLineSpacing(0f, 1.2f)
-            setPadding(dp(18), dp(4), dp(18), dp(12))
+            setPadding(dp(20), dp(10), dp(20), dp(8))
         })
     }
 
     private fun section(col: LinearLayout, t: String) {
-        col.addView(text(10.5f, Palette.GREY, caps = true).apply {
+        if (t.isEmpty()) {
+            gap(col, 12)
+            return
+        }
+        col.addView(text(13f, text2(), bold = true).apply {
             text = t
-            setPadding(dp(18), dp(if (t.isEmpty()) 10 else 24), 0, dp(8))
+            setPadding(dp(20), dp(22), dp(20), dp(8))
         })
     }
 
     private fun group(vararg rows: View): LinearLayout {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = round(Palette.TILE, dpf(24f)).apply { setStroke(dp(1), Color.argb(16, 255, 255, 255)) }
-            setPadding(0, dp(3), 0, dp(3))
+            background = round(cardFill(), dpf(24f)).apply { setStroke(dp(1), cardStroke) }
+            setPadding(0, dp(2), 0, dp(2))
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) {
@@ -1930,68 +2088,47 @@ class SettingsActivity : Activity() {
             }
         }
         rows.forEachIndexed { i, r ->
-            if (i > 0) c.addView(View(this).apply { setBackgroundColor(Palette.GRAPHITE) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
-                marginStart = dp(58)
-                marginEnd = dp(16)
+            if (i > 0) c.addView(View(this).apply { setBackgroundColor(dividerColor) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(20)
+                marginEnd = dp(20)
             })
             c.addView(r)
         }
         return c
     }
 
-    /** A menu row with an icon tile. */
-    /** Each section gets its own colour tile, like the phone's own settings. */
-    private val tileColours = mapOf(
-        "Theme" to 0xFF7D5CFF.toInt(),
-        "Wallpapers" to 0xFFFF4F8B.toInt(),
-        "Animations" to 0xFFFF8A3D.toInt(),
-        "Background" to 0xFF22B8A7.toInt(),
-        "Clock & date" to 0xFF3E8BFF.toInt(),
-        "Icons" to 0xFF34C759.toInt(),
-        "Dock" to 0xFF5856D6.toInt(),
-        "Widgets" to 0xFFFFB020.toInt(),
-        "App list" to 0xFF30C8E0.toInt(),
-        "Gestures" to 0xFF8E8E93.toInt(),
-        "Weather" to 0xFF32ADE6.toInt(),
-        "Backup & restore" to 0xFF30B0C7.toInt(),
-        "Hidden apps" to 0xFF636366.toInt(),
-        "Take the tour" to 0xFFFF6B6B.toInt(),
-        "Updates" to 0xFF34C759.toInt(),
-        "About" to 0xFF48484A.toInt(),
-    )
+    private fun alertNav(icon: Int, title: String, summary: String, tileColor: Int = Palette.INK, iconColor: Int = Color.BLACK, onClick: () -> Unit): View {
+        val r = row(title, summary, chevron(), onClick)
+        r.addView(ImageView(this).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(iconColor)
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = round(tileColor, dpf(11f))
+        }, 0, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(16) })
+        return r
+    }
 
+    /** Monochrome icon tile row, matching Halo's settings list. */
     private fun nav(icon: Int, title: String, summary: String, onClick: () -> Unit): View {
         val r = row(title, summary, chevron(), onClick)
-        val tc = if (tileColours.containsKey(title)) tileColour(title) else null
         r.addView(ImageView(this).apply {
             setImageResource(icon)
             imageTintList = if (icon == R.drawable.ic_halo) null else ColorStateList.valueOf(Color.WHITE)
             setPadding(dp(7), dp(7), dp(7), dp(7))
-            background = if (tc != null) {
-                android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(lighten(tc), tc)).apply { cornerRadius = dpf(10f) }
-            } else {
-                round(Palette.GRAPHITE, dpf(10f))
-            }
-        }, 0, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(14) })
+            background = round(tileBg(), dpf(11f))
+        }, 0, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(16) })
         return r
     }
-
-    private fun lighten(c: Int): Int = Color.rgb(
-        (Color.red(c) + (255 - Color.red(c)) * 0.22f).toInt(),
-        (Color.green(c) + (255 - Color.green(c)) * 0.22f).toInt(),
-        (Color.blue(c) + (255 - Color.blue(c)) * 0.22f).toInt(),
-    )
 
     private fun info(icon: Int, title: String, summary: String): View {
         val r = row(title, summary, null) {}
         r.isClickable = false
         r.addView(ImageView(this).apply {
             setImageResource(icon)
-            imageTintList = if (icon == R.drawable.ic_halo) null else ColorStateList.valueOf(Palette.SILVER)
-        }, 0, LinearLayout.LayoutParams(dp(22), dp(22)).apply {
-            marginStart = dp(4)
-            marginEnd = dp(18)
-        })
+            imageTintList = if (icon == R.drawable.ic_halo) null else ColorStateList.valueOf(Color.WHITE)
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = round(tileBg(), dpf(11f))
+        }, 0, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(16) })
         return r
     }
 
@@ -1999,15 +2136,15 @@ class SettingsActivity : Activity() {
         val r = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(13), dp(16), dp(13))
+            setPadding(dp(20), dp(14), dp(18), dp(14))
             val ta = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
             background = ta.getDrawable(0)
             ta.recycle()
             setOnClickListener { onClick() }
         }
         val t = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        t.addView(text(15.5f, Palette.INK, bold = true).apply { text = title })
-        if (summary.isNotEmpty()) t.addView(text(12.5f, Palette.GREY, lines = 3).apply {
+        t.addView(text(16f, Palette.INK, bold = true).apply { text = title })
+        if (summary.isNotEmpty()) t.addView(text(12.5f, text2(), lines = 4).apply {
             text = summary
             setPadding(0, dp(2), 0, 0)
         })
@@ -2021,7 +2158,9 @@ class SettingsActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(dp(16), dp(16), dp(16), dp(14))
-        background = round(Palette.TILE, dpf(22f)).apply { setStroke(dp(2), if (selected) Palette.INK else Palette.TILE) }
+        background = round(if (selected) cardFillSelected() else cardFill(), dpf(24f)).apply {
+            setStroke(dp(if (selected) 2 else 1), if (selected) Palette.INK else cardStroke)
+        }
         pressable()
         setOnClickListener {
             it.bounce()
@@ -2031,17 +2170,26 @@ class SettingsActivity : Activity() {
 
     private fun chevron(): View = ImageView(this).apply {
         setImageResource(R.drawable.ic_chevron)
-        imageTintList = ColorStateList.valueOf(Palette.DIM)
+        imageTintList = ColorStateList.valueOf(Color.argb(110, 255, 255, 255))
         layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+    }
+
+    private fun statusChip(t: String, color: Int): TextView = text(12.5f, color, bold = true).apply {
+        text = t
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        background = round(Color.argb(28, Color.red(color), Color.green(color), Color.blue(color)), dpf(10f)).apply {
+            setStroke(dp(1), Color.argb(90, Color.red(color), Color.green(color), Color.blue(color)))
+        }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun chip(t: String, on: Boolean): TextView = text(12.5f, if (on) Color.BLACK else Palette.INK, bold = true).apply {
         text = t
         setPadding(dp(12), dp(5), dp(12), dp(5))
-        background = round(if (on) Palette.INK else Palette.GRAPHITE, dpf(14f))
+        background = round(if (on) Palette.INK else tileBg(), dpf(14f))
     }
 
-    private fun button(t: String, onClick: () -> Unit): TextView = text(15f, Color.BLACK, bold = true).apply {
+    private fun button(t: String, onClick: () -> Unit): TextView = text(14.5f, Color.BLACK, bold = true).apply {
         text = t
         gravity = Gravity.CENTER
         background = round(Palette.INK, dpf(24f))
@@ -2052,7 +2200,8 @@ class SettingsActivity : Activity() {
     private fun tint(sw: Switch) {
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
         sw.thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, Color.rgb(170, 170, 176)))
-        sw.trackTintList = ColorStateList(states, intArrayOf(Palette.SWITCH, Color.rgb(58, 58, 62)))
+        val onTrack = if (adaptiveOn()) Palette.SWITCH else Color.rgb(120, 120, 128)
+        sw.trackTintList = ColorStateList(states, intArrayOf(onTrack, Color.rgb(58, 58, 62)))
     }
 
     @Suppress("UseSwitchCompatOrMaterialCode")
@@ -2107,7 +2256,7 @@ class SettingsActivity : Activity() {
             "com.android.chrome", "com.google.android.gm", "com.twitter.android", "com.android.vending",
             "com.zhiliaoapp.musically", "com.google.android.apps.photos", "com.discord", "com.netflix.mediaclient",
         )
-        val list = wanted.mapNotNull { p -> AppRepo.apps.firstOrNull { it.pkg == p } }
+        val list = wanted.mapNotNull { p -> AppRepo.byPkg(p) }
         return (list + AppRepo.apps).distinctBy { it.key }.take(8)
     }
 
@@ -2198,6 +2347,7 @@ class SettingsActivity : Activity() {
                     "Didn't work: " + (e.message ?: "unknown problem").take(80)
                 }
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     backupStatus = msg
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                     render()
@@ -2226,6 +2376,7 @@ class SettingsActivity : Activity() {
                 false
             }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (!ok) Toast.makeText(this, "Couldn't open that picture", Toast.LENGTH_SHORT).show()
                 ensureBackdrop()
                 render()
@@ -2257,7 +2408,7 @@ class SettingsActivity : Activity() {
                 is Updater.Check.NotPublic -> updateStatus = "Updates need the GitHub repo to be public"
                 is Updater.Check.Error -> updateStatus = "Couldn't check: ${r.message.take(40)}"
             }
-            if (page == Page.MENU || page == Page.UPDATES) render()
+            if (!isFinishing && !isDestroyed && (page == Page.MENU || page == Page.UPDATES)) render()
         }
     }
 
@@ -2274,6 +2425,7 @@ class SettingsActivity : Activity() {
         Updater.install(this, rel, progress = { f ->
             downloading = if (f >= 1f) -1f else f
             updateStatus = if (f >= 1f) "Confirm the install" else "Downloading ${rel.tag}"
+            if (isFinishing || isDestroyed) return@install
             // Progress only changes the ring and one line; rebuilding the whole
             // page every percent made it flicker and jump.
             val ring = ringView
@@ -2287,74 +2439,7 @@ class SettingsActivity : Activity() {
         }, failed = { msg ->
             downloading = -1f
             updateStatus = "Failed: ${msg.take(40)}"
-            render()
+            if (!isFinishing && !isDestroyed) render()
         })
-    }
-}
-
-
-/** The download bar: fills smoothly (each step glides), with a soft light sweeping along it. */
-class UpdateBar(context: android.content.Context) : View(context) {
-    private val track = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(40, 255, 255, 255) }
-    private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val shine = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val r = android.graphics.RectF()
-    private var shown = 0f
-    private var glide: android.animation.ValueAnimator? = null
-    private var sweep = 0f
-    private val sweeper = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1400L
-        repeatCount = android.animation.ValueAnimator.INFINITE
-        addUpdateListener {
-            sweep = it.animatedValue as Float
-            invalidate()
-        }
-    }
-
-    fun set(f: Float, animate: Boolean) {
-        val to = f.coerceIn(0f, 1f)
-        glide?.cancel()
-        if (!animate) {
-            shown = to
-            invalidate()
-            return
-        }
-        glide = android.animation.ValueAnimator.ofFloat(shown, to).apply {
-            duration = 260L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener {
-                shown = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        sweeper.start()
-    }
-
-    override fun onDetachedFromWindow() {
-        sweeper.cancel()
-        glide?.cancel()
-        super.onDetachedFromWindow()
-    }
-
-    override fun onDraw(c: android.graphics.Canvas) {
-        val h = height.toFloat()
-        val w = width.toFloat()
-        r.set(0f, 0f, w, h)
-        c.drawRoundRect(r, h / 2f, h / 2f, track)
-        if (shown <= 0f) return
-        val fw = (w * shown).coerceAtLeast(h)
-        val accent = if (Palette.ACCENT == Palette.INK) Color.rgb(90, 170, 255) else Palette.ACCENT
-        fill.shader = android.graphics.LinearGradient(0f, 0f, fw, 0f, accent, Color.WHITE, android.graphics.Shader.TileMode.CLAMP)
-        r.set(0f, 0f, fw, h)
-        c.drawRoundRect(r, h / 2f, h / 2f, fill)
-        val x = -fw * 0.3f + fw * 1.6f * sweep
-        shine.shader = android.graphics.LinearGradient(x - fw * 0.25f, 0f, x + fw * 0.25f, 0f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(110, 255, 255, 255), Color.TRANSPARENT), null, android.graphics.Shader.TileMode.CLAMP)
-        c.drawRoundRect(r, h / 2f, h / 2f, shine)
     }
 }
