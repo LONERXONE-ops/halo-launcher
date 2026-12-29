@@ -130,6 +130,23 @@ abstract class BaseWidget(context: Context, protected val actions: WidgetActions
             refresh()
         }
 
+    protected fun isCompact() = height in 1 until dp(126)
+    protected fun isWide() = width >= dp(230)
+    protected fun isTall() = height >= dp(245)
+
+    private var lastLayoutBucket = ""
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        if (w <= 0 || h <= 0) return
+        val bucket = "${w / dp(56)}x${h / dp(56)}"
+        if (bucket != lastLayoutBucket) {
+            lastLayoutBucket = bucket
+            sig = null
+            post { if (isAttachedToWindow) refresh() }
+        }
+    }
+
     /**
      * What the widget last drew. Widgets are asked to refresh often (every
      * minute, on steps, on battery); redrawing views each time made them
@@ -231,7 +248,7 @@ abstract class BaseWidget(context: Context, protected val actions: WidgetActions
         orientation = VERTICAL
         background = surface(dpf(26f))
         setPadding(dp(16), dp(14), dp(16), dp(14))
-        header.addView(headIcon, LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(6) })
+        header.addView(headIcon, LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) })
         header.addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(header)
         pressable()
@@ -245,9 +262,10 @@ abstract class BaseWidget(context: Context, protected val actions: WidgetActions
 
     abstract fun refresh()
 
-    protected fun bigSize(): Float = when (size) {
-        HomeWidgets.LARGE -> 56f
-        HomeWidgets.MEDIUM -> 46f
+    protected fun bigSize(): Float = when {
+        isCompact() -> 30f
+        isTall() || size == HomeWidgets.LARGE -> 54f
+        isWide() || size == HomeWidgets.MEDIUM -> 44f
         else -> 38f
     }
 
@@ -280,73 +298,169 @@ class WeatherWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Weather") 
 
     override fun refresh() {
         val w = Weather.now
-        val sig = if (w == null) "none|$size|${Weather.hasPlace(context)}" else
-            "$size|${w.temp}|${w.code}|${w.isDay}|${w.city}|" + w.hours.take(5).joinToString { "${it.label}${it.code}${it.temp}" } + "|" + w.days.take(4).joinToString { "${it.dayName}${it.code}${it.max}${it.min}" }
+        val compact = isCompact()
+        val wide = isWide()
+        val tall = isTall()
+        val sig = if (w == null) "none|$size|$compact|$wide|$tall|${Weather.hasPlace(context)}" else
+            "$size|$compact|$wide|$tall|${w.temp}|${w.code}|${w.isDay}|${w.city}|" + w.hours.take(5).joinToString { "${it.label}${it.code}${it.temp}" } + "|" + w.days.take(4).joinToString { "${it.dayName}${it.code}${it.max}${it.min}" }
         if (!changed(sig)) return
-        wash(if (w == null) 0 else sky(w.code, w.isDay), 85)
+        wash(if (w == null) 0 else sky(w.code, w.isDay), 88)
         body.removeAllViews()
         spacer(body)
         if (w == null) {
             titleView.text = "Weather"
             range.text = ""
-            body.addView(ImageView(context).apply {
-                setImageResource(R.drawable.w_sun)
-                imageTintList = ColorStateList.valueOf(Palette.SILVER)
-            }, LayoutParams(dp(26), dp(26)))
-            body.addView(small(Palette.INK, 13f).apply {
-                text = if (Weather.hasPlace(context)) "Getting the forecast…" else "Tap to choose your city"
-                setPadding(0, dp(8), 0, 0)
-            })
+            headerIcon(R.drawable.w_sun)
+            if (compact) {
+                val r = LinearLayout(context).apply {
+                    orientation = HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                r.addView(small(Palette.INK, 12.5f, 2).apply {
+                    text = if (Weather.hasPlace(context)) "Getting forecast…" else "Tap to choose city"
+                })
+                body.addView(r)
+            } else {
+                body.addView(ImageView(context).apply {
+                    setImageResource(R.drawable.w_sun)
+                    imageTintList = ColorStateList.valueOf(Palette.SILVER)
+                }, LayoutParams(dp(26), dp(26)))
+                body.addView(small(Palette.INK, 13f).apply {
+                    text = if (Weather.hasPlace(context)) "Getting the forecast…" else "Tap to choose your city"
+                    setPadding(0, dp(8), 0, 0)
+                })
+            }
             return
         }
-        titleView.text = if (size == HomeWidgets.SMALL) w.city.ifBlank { "Weather" } else listOf("Weather", w.city).filter { it.isNotBlank() }.joinToString(" · ")
-        w.days.firstOrNull()?.let { range.text = if (size == HomeWidgets.SMALL) "" else "H ${it.max}°  L ${it.min}°" }
+        headerIcon(Weather.icon(w.code, w.isDay), Palette.INK)
+        titleView.text = if (!wide) w.city.ifBlank { "Weather" } else listOf("Weather", w.city).filter { it.isNotBlank() }.joinToString(" · ")
+        val today = w.days.firstOrNull()
+        range.text = if (wide && today != null) "H ${today.max}°  L ${today.min}°" else ""
+
+        if (compact) {
+            val row = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(big().apply {
+                textSize = 30f
+                text = "${w.temp}°"
+            })
+            val meta = LinearLayout(context).apply {
+                orientation = VERTICAL
+                setPadding(dp(10), 0, 0, 0)
+            }
+            meta.addView(small(Palette.INK, 12f, 1).apply { text = Weather.describe(w.code) })
+            today?.let { d -> meta.addView(small(Palette.SILVER, 10.5f, 1).apply { text = "H ${d.max}°  L ${d.min}°" }) }
+            row.addView(meta, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (wide) for (h in w.hours.take(3)) row.addView(hourCol(h), LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(row)
+            return
+        }
 
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.BOTTOM
         }
         val now = LinearLayout(context).apply { orientation = VERTICAL }
-        now.addView(ImageView(context).apply {
-            setImageResource(Weather.icon(w.code, w.isDay))
-            imageTintList = ColorStateList.valueOf(Palette.INK)
-        }, LayoutParams(dp(22), dp(22)).apply { bottomMargin = dp(6) })
         now.addView(big().apply {
             textSize = bigSize()
             text = "${w.temp}°"
         })
         now.addView(small(Palette.INK, 12.5f, 1).apply {
             text = Weather.describe(w.code)
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         })
-        if (size == HomeWidgets.SMALL) w.days.firstOrNull()?.let { d ->
-            now.addView(small(Palette.SILVER, 11.5f, 1).apply { text = "H ${d.max}°  L ${d.min}°" })
+        if (!wide && today != null) {
+            now.addView(small(Palette.SILVER, 11f, 1).apply {
+                text = "H ${today.max}°  L ${today.min}°"
+                setPadding(0, dp(2), 0, 0)
+            })
+            now.addView(TempRangeBar(context, today.min, today.max, today.min, today.max, w.temp), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5)).apply { topMargin = dp(6) })
         }
-        row.addView(now, LayoutParams(if (size == HomeWidgets.SMALL) ViewGroup.LayoutParams.MATCH_PARENT else dp(112), ViewGroup.LayoutParams.WRAP_CONTENT))
-        if (size != HomeWidgets.SMALL) {
-            for (h in w.hours.take(if (size == HomeWidgets.LARGE) 5 else 4)) row.addView(hourCol(h), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(now, LayoutParams(if (!wide) ViewGroup.LayoutParams.MATCH_PARENT else dp(112), ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (wide) {
+            for (h in w.hours.take(if (tall || size == HomeWidgets.LARGE) 5 else 4)) row.addView(hourCol(h), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         body.addView(row)
-        if (size == HomeWidgets.LARGE) {
-            body.addView(View(context).apply { setBackgroundColor(android.graphics.Color.argb(40, 255, 255, 255)) }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
-                topMargin = dp(14)
+        if (tall || size == HomeWidgets.LARGE) {
+            val weekMin = w.days.minOfOrNull { it.min } ?: 0
+            val weekMax = w.days.maxOfOrNull { it.max } ?: 1
+            body.addView(View(context).apply { setBackgroundColor(android.graphics.Color.argb(32, 255, 255, 255)) }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                topMargin = dp(12)
                 bottomMargin = dp(6)
             })
-            for (d in w.days.drop(1).take(3)) {
+            for (d in w.days.drop(1).take(if (height >= dp(320)) 4 else 3)) {
                 val r = LinearLayout(context).apply {
                     orientation = HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(6), 0, dp(6))
+                    setPadding(0, dp(5), 0, dp(5))
                 }
-                r.addView(small(Palette.INK, 13.5f, 1).apply { text = d.dayName }, LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT))
+                r.addView(small(Palette.INK, 12.5f, 1).apply {
+                    text = d.dayName
+                    typeface = Fonts.semibold(context)
+                }, LayoutParams(dp(46), ViewGroup.LayoutParams.WRAP_CONTENT))
                 r.addView(ImageView(context).apply {
                     setImageResource(Weather.icon(d.code, true))
                     imageTintList = ColorStateList.valueOf(Palette.INK)
-                }, LayoutParams(dp(18), dp(18)))
-                r.addView(small(Palette.SILVER, 12.5f, 1).apply { text = Weather.describe(d.code); setPadding(dp(10), 0, 0, 0) }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                r.addView(small(Palette.INK, 13f, 1).apply { text = "${d.max}°  "; typeface = Fonts.semibold(context) })
-                r.addView(small(Palette.SILVER, 13f, 1).apply { text = "${d.min}°" })
+                }, LayoutParams(dp(17), dp(17)))
+                r.addView(small(Palette.SILVER, 11.5f, 1).apply {
+                    text = "${d.min}°"
+                    gravity = Gravity.END
+                }, LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT))
+                r.addView(TempRangeBar(context, weekMin, weekMax, d.min, d.max, null), LayoutParams(0, dp(5), 1f).apply {
+                    marginStart = dp(8)
+                    marginEnd = dp(8)
+                })
+                r.addView(small(Palette.INK, 12f, 1).apply {
+                    text = "${d.max}°"
+                    typeface = Fonts.semibold(context)
+                }, LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT))
                 body.addView(r)
+            }
+        }
+    }
+
+    /** Apple Weather style temperature range pill bar. */
+    private class TempRangeBar(
+        context: Context,
+        private val weekMin: Int,
+        private val weekMax: Int,
+        private val dayMin: Int,
+        private val dayMax: Int,
+        private val nowTemp: Int?,
+    ) : View(context) {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val r = android.graphics.RectF()
+        override fun onDraw(c: android.graphics.Canvas) {
+            val h = height.toFloat()
+            val w = width.toFloat()
+            val rad = h / 2f
+            p.shader = null
+            p.color = android.graphics.Color.argb(38, 255, 255, 255)
+            r.set(0f, 0f, w, h)
+            c.drawRoundRect(r, rad, rad, p)
+            val span = (weekMax - weekMin).coerceAtLeast(1).toFloat()
+            val f0 = ((dayMin - weekMin) / span).coerceIn(0f, 1f)
+            val f1 = ((dayMax - weekMin) / span).coerceIn(f0, 1f)
+            val left = w * f0
+            val right = (w * f1).coerceAtLeast(left + h)
+            p.shader = android.graphics.LinearGradient(
+                left, 0f, right, 0f,
+                intArrayOf(0xFF5AC8FA.toInt(), 0xFFFFD60A.toInt(), 0xFFFF6B3D.toInt()),
+                floatArrayOf(0f, 0.55f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+            r.set(left, 0f, right, h)
+            c.drawRoundRect(r, rad, rad, p)
+            p.shader = null
+            nowTemp?.let { t ->
+                val nf = ((t - weekMin) / span).coerceIn(0f, 1f)
+                val cx = (w * nf).coerceIn(rad + 1f, w - rad - 1f)
+                p.color = android.graphics.Color.argb(170, 0, 0, 0)
+                c.drawCircle(cx, h / 2f, h * 0.62f, p)
+                p.color = android.graphics.Color.WHITE
+                c.drawCircle(cx, h / 2f, h * 0.44f, p)
             }
         }
     }
@@ -428,7 +542,9 @@ class BatteryWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Battery") 
         val low = level <= 20 && !charging
         val left = if (charging) bm.computeChargeTimeRemaining() else -1L
         val leftMin = if (left > 0) left / 60_000L else -1L
-        if (!changed("$size|$level|$charging|$low|$leftMin")) return
+        val compact = isCompact()
+        val wide = isWide()
+        if (!changed("$size|$compact|$wide|$level|$charging|$low|$leftMin")) return
         val color = when {
             charging -> Palette.GREEN
             low -> Palette.RED
@@ -440,9 +556,15 @@ class BatteryWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Battery") 
         cell.fraction = level / 100f
         cell.color = color
         cell.charging = charging
+        (cell.layoutParams as? LayoutParams)?.let { lp ->
+            lp.height = dp(if (compact) 11 else 16)
+            lp.topMargin = dp(if (compact) 4 else 10)
+            cell.layoutParams = lp
+        }
         titleView.text = if (charging) "Charging" else if (low) "Battery low" else "Battery"
         headerIcon(if (charging) R.drawable.ic_bolt else R.drawable.ic_battery, if (charging || low) color else Palette.SILVER)
         glow(if (charging) Palette.GREEN else if (low) Palette.RED else 0)
+        state.visibility = if (compact && !wide) GONE else VISIBLE
         state.text = when {
             level >= 100 -> "Fully charged"
             charging && left > 0 -> "Full in " + ScreenTime.format(left)
@@ -564,26 +686,40 @@ class StepsWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Steps") {
         val avail = Steps.available(context)
         val allowed = Steps.allowed(context)
         val s = Steps.today.coerceAtLeast(0)
-        if (!changed("$size|$goal|$avail|$allowed|$s")) return
+        val compact = isCompact()
+        val wide = isWide()
+        if (!changed("$size|$compact|$wide|$goal|$avail|$allowed|$s")) return
         fit(stepsText)
         // The goal reached: a green glow for the rest of the day.
         val reached = allowed && Steps.today >= goal
         glow(if (reached) Palette.GREEN else 0, pulse = false)
+        dots.color = when {
+            reached -> Palette.GREEN
+            Palette.ACCENT == Palette.INK -> 0xFFFF6B3D.toInt()
+            else -> Palette.ACCENT
+        }
+        sub.visibility = if (compact && !wide) GONE else VISIBLE
         when {
             !avail -> {
                 stepsText.text = "…"
                 dots.fraction = 0f
-                sub.text = "This phone has no step sensor"
+                sub.text = "No step sensor"
             }
             !allowed -> {
                 stepsText.text = "0"
                 dots.fraction = 0f
-                sub.text = "Tap to count your steps"
+                sub.text = "Tap to count steps"
             }
             else -> {
                 stepsText.text = String.format(java.util.Locale.getDefault(), "%,d", s)
                 dots.fraction = s / goal.toFloat()
-                sub.text = "${(s * 100 / goal).coerceAtMost(999)}% of ${String.format(java.util.Locale.getDefault(), "%,d", goal)}"
+                val pct = (s * 100 / goal).coerceAtMost(999)
+                val km = String.format(java.util.Locale.getDefault(), "%.1f km", s * 0.00075)
+                sub.text = when {
+                    reached -> "Goal met · $km"
+                    wide -> "$pct% of ${String.format(java.util.Locale.getDefault(), "%,d", goal)} · $km"
+                    else -> "$pct% of ${String.format(java.util.Locale.getDefault(), "%,d", goal)}"
+                }
             }
         }
     }
@@ -616,29 +752,39 @@ class AgendaWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Today") {
         val allowed = Agenda.allowed(context)
         val evs = if (allowed) Agenda.today(context) else emptyList()
         val t0 = System.currentTimeMillis()
-        val sig = "$size|" + DateFormat.format("yyyyMMdd", now) + "|$allowed|" + evs.joinToString { "${it.title}${it.begin}${it.end}${it.begin <= t0 && it.end > t0}" }
+        val compact = isCompact()
+        val wide = isWide()
+        val tall = isTall()
+        val sig = "$size|$compact|$wide|$tall|" + DateFormat.format("yyyyMMdd", now) + "|$allowed|" + evs.joinToString { "${it.title}${it.begin}${it.end}${it.begin <= t0 && it.end > t0}" }
         if (!changed(sig)) return
         titleView.text = DateFormat.format("EEEE", now)
         day.text = DateFormat.format("d", now)
-        day.textSize = if (size == HomeWidgets.LARGE) 54f else 46f
+        day.textSize = when {
+            compact -> 34f
+            tall || size == HomeWidgets.LARGE -> 54f
+            else -> 44f
+        }
         month.text = DateFormat.format("MMMM", now)
         row.removeAllViews()
         list.removeAllViews()
         (left.parent as? ViewGroup)?.removeView(left)
         (list.parent as? ViewGroup)?.removeView(list)
-        if (size == HomeWidgets.MEDIUM) {
+        if (wide && !tall) {
             row.orientation = HORIZONTAL
-            row.addView(left, LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.addView(left, LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT))
             row.addView(list, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         } else {
             row.orientation = VERTICAL
+            row.gravity = Gravity.TOP
             row.addView(left)
-            row.addView(list, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+            row.addView(list, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(if (compact) 4 else 8) })
         }
-        val max = when (size) {
-            HomeWidgets.LARGE -> 6
-            HomeWidgets.MEDIUM -> 3
-            else -> 1
+        val max = when {
+            compact -> 1
+            tall || size == HomeWidgets.LARGE -> ((height - dp(126)) / dp(44)).coerceIn(2, 7)
+            wide -> 3
+            else -> 2
         }
         if (!allowed) {
             list.addView(small(Palette.INK, 13f, 3).apply {
@@ -727,9 +873,10 @@ class ScreenTimeWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Screen 
             return
         }
         // Medium / Large: a row per app with a bar for its share of the day.
-        val rows = if (size == HomeWidgets.LARGE) r.top.size else 2
+        val rows = ((height - dp(104)) / dp(36)).coerceIn(1, if (size == HomeWidgets.LARGE) r.top.size.coerceAtLeast(1) else 3)
         val max = r.top.firstOrNull()?.second?.coerceAtLeast(1L) ?: 1L
-        for ((pkg, ms) in r.top.take(rows)) {
+        for ((idx, pair) in r.top.take(rows).withIndex()) {
+            val (pkg, ms) = pair
             val app = AppRepo.byPkg(pkg) ?: continue
             val line = LinearLayout(context).apply {
                 orientation = HORIZONTAL
@@ -741,8 +888,9 @@ class ScreenTimeWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Screen 
             mid.addView(small(Palette.INK, 12.5f, 1).apply { text = app.label })
             mid.addView(BarView(context).apply {
                 fraction = ms / max.toFloat()
-                track = android.graphics.Color.argb(40, 255, 255, 255)
-            }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)).apply { topMargin = dp(4) })
+                bar = if (idx == 0) (if (Palette.ACCENT == Palette.INK) Palette.INK else Palette.ACCENT) else Palette.SILVER
+                track = android.graphics.Color.argb(38, 255, 255, 255)
+            }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5)).apply { topMargin = dp(4) })
             line.addView(mid, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
             line.addView(small(Palette.SILVER, 11.5f, 1).apply {
                 text = ScreenTime.format(ms)
@@ -757,9 +905,13 @@ class ScreenTimeWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Screen 
 @SuppressLint("ViewConstructor")
 class NoteWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Note") {
     override val id = "note"
-    private val note = c.text(15f, Palette.INK, lines = 5).apply { setLineSpacing(0f, 1.12f) }
+    private val note = c.text(15f, Palette.INK, lines = 5).apply { setLineSpacing(0f, 1.18f) }
 
     init {
+        header.addView(ImageView(c).apply {
+            setImageResource(R.drawable.ic_edit)
+            imageTintList = ColorStateList.valueOf(Palette.GREY)
+        }, LayoutParams(dp(14), dp(14)))
         addView(note, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
         setOnClickListener { actions.editNote() }
         refresh()
@@ -767,15 +919,16 @@ class NoteWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Note") {
 
     override fun refresh() {
         val t = Prefs.get(context).getString(Prefs.NOTE, "").orEmpty()
-        if (!changed("$size|$t")) return
+        val lines = ((height - dp(54)) / dp(22)).coerceIn(2, 16)
+        if (!changed("$size|$lines|$t")) return
         note.text = t.ifEmpty { "Tap to write something" }
         note.setTextColor(if (t.isEmpty()) Palette.SILVER else Palette.INK)
-        note.maxLines = when (size) {
+        note.maxLines = if (height > 0) lines else when (size) {
             HomeWidgets.LARGE -> 14
             HomeWidgets.MEDIUM -> 4
             else -> 5
         }
-        note.textSize = if (size == HomeWidgets.LARGE) 17f else 15f
+        note.textSize = if (isTall() || size == HomeWidgets.LARGE) 16.5f else 14.5f
     }
 }
 
@@ -786,6 +939,13 @@ class PhotoWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Photo") {
         scaleType = ImageView.ScaleType.CENTER_CROP
     }
     private val hint = small(Palette.INK, 13f, 3)
+
+    private val emptyIcon = ImageView(c).apply {
+        setImageResource(R.drawable.ic_image)
+        imageTintList = ColorStateList.valueOf(Palette.SILVER)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        background = c.round(android.graphics.Color.argb(36, 255, 255, 255), dpf(14f))
+    }
 
     init {
         // The photo fills the whole card, corner to corner.
@@ -805,6 +965,7 @@ class PhotoWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Photo") {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             addView(titleView)
             addView(View(c), LayoutParams(1, 0, 1f))
+            addView(emptyIcon, LayoutParams(dp(42), dp(42)).apply { bottomMargin = dp(8) })
             addView(hint)
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(frame, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -827,7 +988,7 @@ class PhotoWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Photo") {
         shownStamp = stamp
         cache?.takeIf { cacheStamp == stamp }?.let { show(it); return }
         val target = (resources.displayMetrics.widthPixels * 0.9f).toInt()
-        Thread {
+        DataIo.exec.execute {
             val bmp = try {
                 val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
@@ -837,18 +998,20 @@ class PhotoWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Photo") {
             } catch (_: Throwable) {
                 null
             }
-            post {
+            DataIo.main.post {
                 cache = bmp
                 cacheStamp = stamp
-                show(bmp)
+                if (isAttachedToWindow) show(bmp)
             }
-        }.start()
+        }
     }
 
     private fun show(bmp: android.graphics.Bitmap?) {
         image.setImageBitmap(bmp)
-        titleView.visibility = if (bmp == null) VISIBLE else GONE
-        hint.visibility = if (bmp == null) VISIBLE else GONE
+        val empty = bmp == null
+        titleView.visibility = if (empty) VISIBLE else GONE
+        emptyIcon.visibility = if (empty && !isCompact()) VISIBLE else GONE
+        hint.visibility = if (empty) VISIBLE else GONE
         hint.text = "Tap to pick a photo"
     }
 
@@ -869,6 +1032,11 @@ class TimerWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Timer") {
     override val id = "timer"
     private val time = big()
     private val sub = small()
+    private val progress = Capsule(c).apply {
+        cap = false
+        visibility = GONE
+        color = if (Palette.ACCENT == Palette.INK) 0xFFFF9F0A.toInt() else Palette.ACCENT
+    }
     private val chips = LinearLayout(c).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -883,11 +1051,12 @@ class TimerWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Timer") {
     init {
         spacer()
         addView(time)
-        addView(sub.apply { setPadding(0, dp(4), 0, 0) })
+        addView(progress, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)).apply { topMargin = dp(8) })
+        addView(sub.apply { setPadding(0, dp(6), 0, 0) })
         addView(chips, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         setOnClickListener {
             if (running()) {
-                Prefs.get(context).edit().remove(END).apply()
+                Prefs.get(context).edit().remove(END).remove(DUR).apply()
                 refresh()
             } else {
                 start(Prefs.get(context).getInt(LAST, 5))
@@ -899,8 +1068,9 @@ class TimerWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Timer") {
     private fun running() = Prefs.get(context).getLong(END, 0L) > System.currentTimeMillis()
 
     private fun start(min: Int) {
-        val end = System.currentTimeMillis() + min * 60_000L
-        Prefs.get(context).edit().putLong(END, end).putInt(LAST, min).apply()
+        val durMs = min * 60_000L
+        val end = System.currentTimeMillis() + durMs
+        Prefs.get(context).edit().putLong(END, end).putLong(DUR, durMs).putInt(LAST, min).apply()
         try {
             context.startActivity(
                 android.content.Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
@@ -942,20 +1112,21 @@ class TimerWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Timer") {
         val left = end - System.currentTimeMillis()
         if (left > 0) {
             if (changed("run")) chips.removeAllViews()
+            val durMs = p.getLong(DUR, (p.getInt(LAST, 5) * 60_000L)).coerceAtLeast(1000L)
+            progress.visibility = VISIBLE
+            progress.fraction = (left.toFloat() / durMs).coerceIn(0f, 1f)
             val s = (left + 999) / 1000
             time.text = if (s >= 3600) String.format(java.util.Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60)
             sub.text = "Ends " + DateFormat.getTimeFormat(context).format(Date(end)) + " · tap to hide"
             return
         }
+        progress.visibility = GONE
         val last = p.getInt(LAST, 5)
-        if (!changed("idle|$size|$last") && chips.childCount > 0) return
+        if (!changed("idle|$size|${isWide()}|$last") && chips.childCount > 0) return
         chips.removeAllViews()
         time.text = String.format(java.util.Locale.US, "%02d:00", last)
         sub.text = "Tap to start"
-        val choices = when (size) {
-            HomeWidgets.SMALL -> listOf(5, 10, 25)
-            else -> listOf(1, 3, 5, 10, 25, 60)
-        }
+        val choices = if (isWide() || size != HomeWidgets.SMALL) listOf(1, 3, 5, 10, 25, 60) else listOf(5, 10, 25)
         for (m in choices) {
             chips.addView(context.text(12f, if (m == last) android.graphics.Color.BLACK else Palette.INK, bold = true).apply {
                 text = if (m >= 60) "${m / 60}h" else "${m}m"
@@ -969,6 +1140,7 @@ class TimerWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Timer") {
 
     companion object {
         const val END = "timer_end"
+        const val DUR = "timer_dur"
         const val LAST = "timer_last"
     }
 }
@@ -981,40 +1153,80 @@ class SquareFrame(context: Context) : FrameLayout(context) {
 }
 
 
-/** An analog clock: a clean face, twelve ticks, hour and minute hands, your colour on the centre. */
+/** An analog clock: recessed dial ring, date window, tapered hands, accent center pin. */
 @SuppressLint("ViewConstructor")
 class AnalogWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Clock") {
     override val id = "analog"
     private val face = object : View(c) {
-        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeCap = android.graphics.Paint.Cap.ROUND }
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        private val rect = android.graphics.RectF()
         override fun onDraw(cv: android.graphics.Canvas) {
-            val r = minOf(width, height) / 2f * 0.94f
+            val r = minOf(width, height) / 2f * 0.92f
+            if (r <= 4f) return
             val cx = width / 2f
             val cy = height / 2f
+            // Subtle recessed dial ring.
+            p.style = android.graphics.Paint.Style.FILL
+            p.color = android.graphics.Color.argb(18, 255, 255, 255)
+            cv.drawCircle(cx, cy, r, p)
             p.style = android.graphics.Paint.Style.STROKE
+            p.strokeWidth = r * 0.018f
+            p.color = android.graphics.Color.argb(42, 255, 255, 255)
+            cv.drawCircle(cx, cy, r, p)
+
             for (i in 0 until 60) {
                 val major = i % 5 == 0
-                p.color = if (major) Palette.INK else android.graphics.Color.argb(70, 255, 255, 255)
-                p.strokeWidth = if (major) r * 0.035f else r * 0.015f
+                val quarter = i % 15 == 0
+                p.color = if (quarter) Palette.INK else if (major) android.graphics.Color.argb(190, 255, 255, 255) else android.graphics.Color.argb(58, 255, 255, 255)
+                p.strokeWidth = if (quarter) r * 0.044f else if (major) r * 0.03f else r * 0.014f
                 val a = Math.toRadians(i * 6.0)
-                val o = r
-                val inner = r * if (major) 0.84f else 0.9f
+                val o = r * 0.94f
+                val inner = r * if (quarter) 0.78f else if (major) 0.82f else 0.88f
                 cv.drawLine(cx + (Math.sin(a) * inner).toFloat(), cy - (Math.cos(a) * inner).toFloat(), cx + (Math.sin(a) * o).toFloat(), cy - (Math.cos(a) * o).toFloat(), p)
             }
             val t = java.util.Calendar.getInstance()
+            // Subtle date pill window at 6 o'clock when large enough.
+            if (r >= dpf(48f)) {
+                val lbl = DateFormat.format("EEE d", t).toString().uppercase()
+                p.style = android.graphics.Paint.Style.FILL
+                p.typeface = Fonts.semibold(c)
+                p.textSize = r * 0.16f
+                val tw = p.measureText(lbl)
+                val pw = tw + r * 0.22f
+                val ph = r * 0.28f
+                val py = cy + r * 0.36f
+                rect.set(cx - pw / 2f, py - ph / 2f, cx + pw / 2f, py + ph / 2f)
+                p.color = android.graphics.Color.argb(38, 255, 255, 255)
+                cv.drawRoundRect(rect, ph / 2f, ph / 2f, p)
+                p.color = Palette.SILVER
+                val fm = p.fontMetrics
+                cv.drawText(lbl, cx, py - (fm.ascent + fm.descent) / 2f, p)
+            }
+
             val m = t.get(java.util.Calendar.MINUTE) + t.get(java.util.Calendar.SECOND) / 60f
             val h = t.get(java.util.Calendar.HOUR) + m / 60f
-            fun hand(deg: Float, len: Float, w: Float, col: Int) {
-                p.color = col
-                p.strokeWidth = w
+            val accent = if (Palette.ACCENT == Palette.INK) Palette.RED else Palette.ACCENT
+            fun hand(deg: Float, len: Float, tail: Float, w: Float, col: Int) {
                 val a = Math.toRadians(deg.toDouble())
-                cv.drawLine(cx, cy, cx + (Math.sin(a) * len).toFloat(), cy - (Math.cos(a) * len).toFloat(), p)
+                val sx = Math.sin(a).toFloat()
+                val cyf = Math.cos(a).toFloat()
+                p.style = android.graphics.Paint.Style.STROKE
+                p.strokeWidth = w
+                p.color = android.graphics.Color.argb(70, 0, 0, 0)
+                cv.drawLine(cx - sx * tail, cy + cyf * tail + r * 0.02f, cx + sx * len, cy - cyf * len + r * 0.02f, p)
+                p.color = col
+                cv.drawLine(cx - sx * tail, cy + cyf * tail, cx + sx * len, cy - cyf * len, p)
             }
-            hand(h * 30f, r * 0.5f, r * 0.075f, Palette.INK)
-            hand(m * 6f, r * 0.76f, r * 0.05f, Palette.INK)
+            hand(h * 30f, r * 0.48f, r * 0.08f, r * 0.075f, Palette.INK)
+            hand(m * 6f, r * 0.72f, r * 0.1f, r * 0.048f, Palette.INK)
             p.style = android.graphics.Paint.Style.FILL
-            p.color = if (Palette.ACCENT == Palette.INK) Palette.RED else Palette.ACCENT
-            cv.drawCircle(cx, cy, r * 0.07f, p)
+            p.color = accent
+            cv.drawCircle(cx, cy, r * 0.068f, p)
+            p.color = android.graphics.Color.BLACK
+            cv.drawCircle(cx, cy, r * 0.028f, p)
         }
     }
 
@@ -1037,10 +1249,14 @@ class AnalogWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Clock") {
     }
 }
 
-/** This month: a small calendar with today circled in your colour. */
+/** This month: a small calendar with today centered accurately in your colour. */
 @SuppressLint("ViewConstructor")
 class MonthWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Month") {
     override val id = "month"
+    private val dayPill = c.text(10.5f, Palette.INK, bold = true).apply {
+        setPadding(dp(7), dp(2), dp(7), dp(2))
+        background = c.round(android.graphics.Color.argb(38, 255, 255, 255), dpf(9f))
+    }
     private val grid = object : View(c) {
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = android.graphics.Paint.Align.CENTER
@@ -1056,30 +1272,37 @@ class MonthWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Month") {
             val rows = (offset + days + 6) / 7 + 1
             val cw = width / 7f
             val ch = height / rows.toFloat()
-            p.textSize = minOf(cw, ch) * 0.52f
+            p.textSize = minOf(cw, ch) * 0.50f
+            val fm = p.fontMetrics
+            val textOffset = -(fm.ascent + fm.descent) / 2f
             val names = java.text.DateFormatSymbols.getInstance().shortWeekdays
             for (i in 0 until 7) {
-                p.color = Palette.GREY
                 val wd = ((first - 1 + i) % 7) + 1
-                cv.drawText(names[wd].take(1).uppercase(), cw * (i + 0.5f), ch * 0.7f, p)
+                val weekend = wd == java.util.Calendar.SATURDAY || wd == java.util.Calendar.SUNDAY
+                p.color = if (weekend) Palette.DIM else Palette.GREY
+                cv.drawText(names[wd].take(1).uppercase(), cw * (i + 0.5f), ch * 0.5f + textOffset, p)
             }
             for (d in 1..days) {
                 val pos = offset + d - 1
-                val x = cw * (pos % 7 + 0.5f)
-                val y = ch * (pos / 7 + 1) + ch * 0.68f
+                val col = pos % 7
+                val wd = ((first - 1 + col) % 7) + 1
+                val weekend = wd == java.util.Calendar.SATURDAY || wd == java.util.Calendar.SUNDAY
+                val x = cw * (col + 0.5f)
+                val cy = ch * (pos / 7 + 1.5f)
                 if (d == today) {
                     p.color = if (Palette.ACCENT == Palette.INK) Palette.RED else Palette.ACCENT
-                    cv.drawCircle(x, y - p.textSize * 0.35f, minOf(cw, ch) * 0.46f, p)
+                    cv.drawCircle(x, cy, minOf(cw, ch) * 0.44f, p)
                     p.color = android.graphics.Color.WHITE
                 } else {
-                    p.color = Palette.INK
+                    p.color = if (weekend) Palette.GREY else Palette.INK
                 }
-                cv.drawText(d.toString(), x, y, p)
+                cv.drawText(d.toString(), x, cy + textOffset, p)
             }
         }
     }
 
     init {
+        header.addView(dayPill)
         addView(grid, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6) })
         setOnClickListener { actions.openCalendar() }
         refresh()
@@ -1090,6 +1313,7 @@ class MonthWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Month") {
         val key = DateFormat.format("yyyyMMdd", now).toString()
         if (!changed(key)) return
         titleView.text = DateFormat.format("MMMM", now)
+        dayPill.text = DateFormat.format("d", now)
         grid.invalidate()
     }
 }
@@ -1158,6 +1382,8 @@ class CountdownWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Countdow
         val n = Math.round((at - today) / 86_400_000.0).toInt()
         titleView.text = title.ifEmpty { "Countdown" }
         days.text = kotlin.math.abs(n).toString()
+        glow(if (n == 0) Palette.GREEN else 0, pulse = n == 0)
+        days.setTextColor(if (n == 0) Palette.GREEN else Palette.INK)
         sub.text = when {
             n == 0 -> "It's today"
             n == 1 -> "day to go · " + DateFormat.format("d MMM", Date(at))
@@ -1192,19 +1418,29 @@ class StorageWidget(c: Context, a: WidgetActions) : BaseWidget(c, a, "Storage") 
     override fun refresh() {
         val st = android.os.StatFs(android.os.Environment.getDataDirectory().path)
         val total = st.totalBytes.toDouble()
+        if (total <= 0.0) return
         val free = st.availableBytes.toDouble()
         val used = ((total - free) / total).coerceIn(0.0, 1.0)
         val usedPct = (used * 100).toInt()
         val freeGb = (free / 1e9).toInt()
         val totalGb = (total / 1e9).toInt()
-        if (!changed("$size|$usedPct|$freeGb|$totalGb")) return
+        val wide = isWide()
+        if (!changed("$size|$wide|$usedPct|$freeGb|$totalGb")) return
         pct.text = "$usedPct%"
         fit(pct)
         dots.fraction = used.toFloat()
-        dots.color = if (used > 0.9) Palette.RED else Palette.INK
+        dots.color = when {
+            used > 0.9 -> Palette.RED
+            used > 0.75 -> 0xFFFF9F0A.toInt()
+            else -> Palette.INK
+        }
         // Nearly full: a red glow.
         glow(if (used > 0.9) Palette.RED else 0, pulse = false)
-        sub.text = String.format(java.util.Locale.getDefault(), "%.0f GB free of %.0f GB", free / 1e9, total / 1e9)
+        sub.text = if (wide) {
+            String.format(java.util.Locale.getDefault(), "%.0f GB used · %.0f GB free of %.0f GB", (total - free) / 1e9, free / 1e9, total / 1e9)
+        } else {
+            String.format(java.util.Locale.getDefault(), "%.0f GB free of %.0f GB", free / 1e9, total / 1e9)
+        }
     }
 }
 

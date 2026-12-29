@@ -174,30 +174,32 @@ class FolderTile(
         pane.addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(pad, pad, pad, pad) })
     }
 
-    /** The card: the name in small capitals, then the apps, big, ready to open. */
+    /** The card: adapts column and row counts smoothly to any resized width and height. */
     private fun card(w: Int, h: Int) {
+        val compactH = h < dp(126)
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(10))
+            setPadding(dp(16), dp(if (compactH) 10 else 14), dp(16), dp(if (compactH) 8 else 10))
         }
-        col.addView(context.text(11f, Palette.SILVER, caps = true).apply {
+        if (!compactH) col.addView(context.text(11f, Palette.SILVER, caps = true).apply {
             text = Groups.folderName(context, folderId)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             letterSpacing = 0.12f
         })
-        val across = if (size == 2) 4 else 2
-        val slots = across * 2
+        val innerW = (w - dp(32)).coerceAtLeast(dp(40))
+        val innerH = (h - dp(if (compactH) 18 else 46)).coerceAtLeast(dp(40))
+        val across = (innerW / dp(62)).coerceIn(2, 4)
+        val rowCount = (innerH / dp(62)).coerceIn(1, 4)
+        val slots = across * rowCount
         val show = if (apps.size > slots) apps.take(slots - 1) else apps.take(slots)
-        val innerW = w - dp(32)
-        val innerH = h - dp(14) - dp(10) - dp(22)
-        val cell = minOf(innerW / across, innerH / 2)
+        val cell = minOf(innerW / across, innerH / rowCount)
         val iconDp = (cell * 0.74f / resources.displayMetrics.density).toInt().coerceIn(20, 72)
         val grid = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        for (r in 0 until 2) {
+        for (r in 0 until rowCount) {
             val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             for (c in 0 until across) {
                 val i = r * across + c
@@ -223,7 +225,7 @@ class FolderTile(
             }
             grid.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, cell))
         }
-        col.addView(grid, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+        col.addView(grid, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = if (compactH) 0 else dp(4) })
         pane.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 }
@@ -684,6 +686,12 @@ class WidgetStack(context: Context, val stackId: String, private val widgets: Li
                     }
                 }
             }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!swiping) {
+                    tracker?.recycle()
+                    tracker = null
+                }
+            }
         }
         return false
     }
@@ -780,6 +788,7 @@ class ReorderGrid(context: Context, private val cols: Int, private val enabled: 
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(lift)
+                candidate = null
                 if (held != null) {
                     finish()
                     return true

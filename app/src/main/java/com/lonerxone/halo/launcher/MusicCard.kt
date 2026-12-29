@@ -200,12 +200,12 @@ class MusicCard(context: Context, private val command: (String) -> Unit) : Frame
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
         val kind = when {
-            w > h * 1.5f && h < dp(150) -> 0 // short and wide
-            w > h * 1.5f -> 1 // wide
+            h < dp(132) || (w > h * 1.45f && h < dp(155)) -> 0 // short and wide
+            w > h * 1.45f -> 1 // wide
             h > dp(250) -> 3 // large square
             else -> 2 // square
         }
-        if (kind != layoutKind) post { build(kind) }
+        if (kind != layoutKind) build(kind)
     }
 
     private fun detach(vararg v: View) {
