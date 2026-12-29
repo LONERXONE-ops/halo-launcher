@@ -231,8 +231,8 @@ object IconPacks {
     val CATALOG = listOf(
         Source("website.leifs.delta.foss", "Delta", "Soft pastel colour icons, 14,000+ apps.", "Delta Icons team", "https://github.com/Delta-Icons/android", "fdroid"),
         Source("com.donnnno.arcticons", "Arcticons", "Clean white line icons, 15,000+ apps.", "Arcticons team", "https://github.com/Arcticons-Team/Arcticons", "fdroid"),
-        Source("app.lawnchair.lawnicons", "Lawnicons", "Google-style line icons, the Lawnchair team's pack.", "Lawnchair team", "https://github.com/LawnchairLauncher/lawnicons", "izzy"),
-        Source("dev.appstract.iconpack", "Appstract", "Abstract, hand-drawn shapes for popular apps.", "Appstract", "https://f-droid.org/packages/dev.appstract.iconpack/", "fdroid"),
+        Source("app.lawnchair.lawnicons", "Lawnicons", "Google style line icons, the Lawnchair team's pack.", "Lawnchair team", "https://github.com/LawnchairLauncher/lawnicons", "izzy"),
+        Source("dev.appstract.iconpack", "Appstract", "Abstract, hand drawn shapes for popular apps.", "Appstract", "https://f-droid.org/packages/dev.appstract.iconpack/", "fdroid"),
         Source("de.moooon.acrylicons", "Acrylicons", "Real acrylic paintings as icons (public domain).", "Mondstern", "https://f-droid.org/packages/de.moooon.acrylicons/", "fdroid"),
     )
 

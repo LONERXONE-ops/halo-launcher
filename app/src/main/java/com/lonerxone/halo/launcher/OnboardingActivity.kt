@@ -66,7 +66,7 @@ class OnboardingActivity : Activity() {
             Step("Stacks and folders", "Drop a widget on one the same size to stack them. Drop an app on an app for a folder.", "Settings › Widgets", "widgets", ::sceneStack),
             Step("Glass that follows\nyour colours", "Real glass that bends your wallpaper, tinted with its colour if you like.", "Settings › Theme", "theme", ::sceneGlass),
             Step("Clocks and icons", "23 clock faces, icon packs and Liquid Glass icons. Halo uses the same icons.", "Settings › Clock & date · Icons", "clock", ::sceneClock),
-            Step("Swipe around", "Up for your apps, down for notifications, double-tap to lock.", "Settings › Gestures", "gestures", ::sceneGestures),
+            Step("Swipe around", "Up for your apps, down for notifications, double tap to lock.", "Settings › Gestures", "gestures", ::sceneGestures),
             Step("What each setting does", "Every settings page starts with a short note too.", null, null, ::sceneSettings),
             Step("Make it home", "So the home button brings you here. You can switch back any time.", null, null, ::sceneHome),
         )

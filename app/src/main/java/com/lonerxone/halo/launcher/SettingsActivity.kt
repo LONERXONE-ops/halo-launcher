@@ -1157,7 +1157,7 @@ class SettingsActivity : Activity() {
         chips(col, "Opening an app", Prefs.OPEN_ANIM, Motion.OPEN_NAMES)
         note(col, when (Motion.open(this)) {
             Motion.OPEN_REVEAL -> "Reveal: the app is uncovered from the icon outwards, like a window opening."
-            Motion.OPEN_FADE -> "Fade: a soft cross-fade, no movement."
+            Motion.OPEN_FADE -> "Fade: a soft crossfade, no movement."
             else -> "Zoom: the app grows out of its icon, like iOS, and lands back in it with a bounce."
         })
         chips(col, "Turning pages", Prefs.PAGE_EFFECT, Motion.PAGE_NAMES, def = Motion.PAGE_DEPTH)
@@ -1193,7 +1193,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun clockPage(col: LinearLayout) {
-        note(col, "Long-press the home screen to move the clock, date and weather anywhere.")
+        note(col, "Press and hold the home screen to move the clock, date and weather anywhere.")
         // Live preview of all three on your background.
         val pv = stage(dpf(24f))
         val box = LinearLayout(this).apply {
@@ -1256,10 +1256,10 @@ class SettingsActivity : Activity() {
         col.addView(swRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)))
         note(col, ClockFaces.COLOUR_NAMES.getOrElse(curCol) { "White" } + if (curCol == 1) ": follows your wallpaper" else "")
         colourNote = col.getChildAt(col.childCount - 1) as? TextView
-        chips(col, "Two-tone minutes", Prefs.CLOCK_TWOTONE, listOf("Off", "Faded", "Wallpaper"), inPlace = true)
+        chips(col, "Two tone minutes", Prefs.CLOCK_TWOTONE, listOf("Off", "Faded", "Wallpaper"), inPlace = true)
         chips(col, "Layout", Prefs.CLOCK_LAYOUT, listOf("Stacked", "One line"), inPlace = true)
         chips(col, "Align", Prefs.CLOCK_ALIGN, listOf("Left", "Centre", "Right"), inPlace = true)
-        chips(col, "Hours", Prefs.CLOCK_HOURS, listOf("Phone", "24-hour", "12-hour"), inPlace = true)
+        chips(col, "Hours", Prefs.CLOCK_HOURS, listOf("Phone", "24 hour", "12 hour"), inPlace = true)
         chips(col, "Separator (one line)", Prefs.CLOCK_SEP, listOf("9:41", "9.41", "9 41"), inPlace = true)
         section(col, "")
         col.addView(group(
@@ -1576,7 +1576,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun dockPage(col: LinearLayout) {
-        note(col, "4 to 6 apps. Long-press the home screen to reorder, remove or add them.")
+        note(col, "4 to 6 apps. Press and hold the home screen to reorder, remove or add them.")
         val frame = FrameLayout(this).apply {
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -1822,7 +1822,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun widgetsPage(col: LinearLayout) {
-        note(col, "Long-press the home screen to drag a widget anywhere. Drop one on another of the same size to stack them.")
+        note(col, "Press and hold the home screen to drag a widget anywhere. Drop one on another of the same size to stack them.")
         val actions = object : WidgetActions {
             override fun askPermission(permission: String) = requestPermissions(arrayOf(permission), 6)
             override fun openSettingsPage(page: String) = go(Page.WEATHER)
@@ -1913,11 +1913,11 @@ class SettingsActivity : Activity() {
         val down = Prefs.get(this).getInt(Prefs.SWIPE_DOWN, 0)
         col.addView(group(
             info(R.drawable.ic_arrow_up, "Swipe up", "All your apps, with search"),
-            info(R.drawable.ic_touch, "Long-press", "Edit the home screen: drag anything, resize widgets, remove things. On an app icon: its shortcuts"),
+            info(R.drawable.ic_touch, "Press and hold", "Edit the home screen: drag anything, resize widgets, remove things. On an app icon: its shortcuts"),
             info(R.drawable.ic_home, "Home button", "Back to page 1 and closes the app list"),
         ))
         chips(col, "Hold to edit", Prefs.EDIT_HOLD, listOf("Quick", "Normal", "Long"), def = 1)
-        note(col, "How long you hold the home screen or a widget before editing starts. Scrolling inside a widget (a reminders or to-do list) never starts it.")
+        note(col, "How long you hold the home screen or a widget before editing starts. Scrolling inside a widget (a reminders or task list) never starts it.")
         section(col, "Swipe down opens")
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for ((i, pair) in listOf("Halo" to "The island's notification center", "Android" to "The normal notification shade").withIndex()) {
@@ -1942,11 +1942,11 @@ class SettingsActivity : Activity() {
         }
         col.addView(row)
         section(col, "")
-        col.addView(group(switchRow("Double-tap to lock", "Locks through Halo, so fingerprint and face unlock keep working", Prefs.DOUBLE_TAP_LOCK, true)))
+        col.addView(group(switchRow("Double tap to lock", "Locks through Halo, so fingerprint and face unlock keep working", Prefs.DOUBLE_TAP_LOCK, true)))
     }
 
     private fun weatherPage(col: LinearLayout) {
-        note(col, "Forecast by Open-Meteo: free, no account. Pick a city, or let Halo Launcher use your approximate location.")
+        note(col, "Forecast by Open Meteo: free, no account. Pick a city, or let Halo Launcher use your approximate location.")
         val city = Prefs.get(this).getString(Prefs.WEATHER_CITY, "").orEmpty()
         val fixed = Prefs.get(this).contains(Prefs.WEATHER_LAT)
         col.addView(group(
@@ -1990,7 +1990,7 @@ class SettingsActivity : Activity() {
             info(R.drawable.ic_music, "Your music", "The player on page 1, for any app"),
             info(R.drawable.ic_badge, "Badges", "Unread counts on app icons"),
             info(R.drawable.ic_arrow_down, "Notifications", "Swipe down opens the island's notification center"),
-            info(R.drawable.ic_touch, "Double-tap to lock", "Without breaking fingerprint unlock"),
+            info(R.drawable.ic_touch, "Double tap to lock", "Without breaking fingerprint unlock"),
         )
         col.addView(g, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         col.addView(button(if (!halo) "Get Halo" else "Open Halo") {
@@ -2237,7 +2237,7 @@ class SettingsActivity : Activity() {
             }
             layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
         }
-        return row(title, if (has) "Tap to change, long-press to remove" else summary, thumb) { pick(key) }.apply {
+        return row(title, if (has) "Tap to change, press and hold to remove" else summary, thumb) { pick(key) }.apply {
             setOnLongClickListener {
                 Prefs.get(this@SettingsActivity).edit().remove(key).apply()
                 Prefs.picFile(this@SettingsActivity, key).delete()

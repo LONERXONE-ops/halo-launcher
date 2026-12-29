@@ -1694,7 +1694,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
     private fun doubleTap() {
         if (!Prefs.get(this).getBoolean(Prefs.DOUBLE_TAP_LOCK, true)) return
         if (!(HaloLink.alive() && HaloLink.command(this, "lock"))) {
-            Toast.makeText(this, "Double-tap to lock needs Halo running", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Double tap to lock needs Halo running", Toast.LENGTH_SHORT).show()
         }
     }
 

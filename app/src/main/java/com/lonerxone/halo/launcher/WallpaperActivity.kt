@@ -445,7 +445,7 @@ class WallpaperActivity : Activity() {
         val files = savedDir().listFiles()?.filter { it.name.endsWith(".jpg") }?.sortedByDescending { it.lastModified() }.orEmpty()
         for (f in files) items += Wall(f.nameWithoutExtension, "", "", 0, 0, local = f)
         adapter.notifyDataSetChanged()
-        showStatus(if (items.isEmpty()) "Wallpapers you set or save (♥) show up here. Long-press one to remove it." else null)
+        showStatus(if (items.isEmpty()) "Wallpapers you set or save (♥) show up here. Press and hold one to remove it." else null)
     }
 
     // ----- Grid -----
@@ -531,7 +531,7 @@ class WallpaperActivity : Activity() {
         val img = PanZoomView(this)
         preview.addView(img, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val hint = text(12.5f, Palette.INK, bold = true).apply {
-            text = "Drag to move · pinch to zoom · double-tap to reset"
+            text = "Drag to move · pinch to zoom · double tap to reset"
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(7), dp(14), dp(7))
             background = round(Color.argb(150, 0, 0, 0), dpf(15f))
