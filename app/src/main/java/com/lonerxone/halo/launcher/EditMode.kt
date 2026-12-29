@@ -4,7 +4,10 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -13,7 +16,6 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.OvershootInterpolator
-import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -21,17 +23,130 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Editing the home screen, the iOS way (with ideas from Nothing and One UI):
- * long-press the wallpaper or anything on it and everything starts to
- * jiggle. Then:
- *  - drag a widget, the dock's apps or page 1's clock and music player to a
- *    new place; the others slide out of the way as you go;
- *  - tap the size pill on a widget to make it Small, Medium or Large;
- *  - tap the minus to take it off the screen;
- *  - Done (or Home, or Back) to finish.
+ * Editing the home screen with iOS and One UI inspired polish:
+ * press and hold the wallpaper or an item to enter edit mode. Then:
+ *  - drag any item freely while neighbors glide out of the way in real time;
+ *  - drag any edge or corner handle on a widget, clock, folder or stack to resize it live;
+ *  - tap the size pill to step through preset sizes;
+ *  - tap the minus button to remove it;
+ *  - tap Done (or Home, or Back) to finish.
  */
 
-/** Something on the home screen that can be moved in edit mode. */
+const val RESIZE_LEFT = 1
+const val RESIZE_TOP = 2
+const val RESIZE_RIGHT = 4
+const val RESIZE_BOTTOM = 8
+
+/** Subtle rounded frame, 4 corner brackets, and 4 edge grips for live resizing in edit mode. */
+@SuppressLint("ViewConstructor")
+class ResizeHandles(context: Context) : View(context) {
+    var active = false
+        set(v) {
+            if (field != v) {
+                field = v
+                invalidate()
+            }
+        }
+    var blocked = false
+        set(v) {
+            if (field != v) {
+                field = v
+                invalidate()
+            }
+        }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dpf(1.4f)
+    }
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dpf(5f)
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(110, 0, 0, 0)
+    }
+    private val gripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dpf(3.2f)
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val edgeBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dpf(3.2f)
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val arcRect = RectF()
+    private val rRect = RectF()
+
+    init {
+        isClickable = false
+        isFocusable = false
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val inset = dpf(2f)
+        val rad = dpf(26f).coerceAtMost(minOf(w, h) * 0.42f)
+        rRect.set(inset, inset, w - inset, h - inset)
+
+        val mainCol = when {
+            blocked -> Color.argb(240, 255, 69, 58)
+            active -> Color.WHITE
+            else -> Color.argb(215, 255, 255, 255)
+        }
+        rimPaint.color = when {
+            blocked -> Color.argb(210, 255, 69, 58)
+            active -> Color.argb(220, 255, 255, 255)
+            else -> Color.argb(72, 255, 255, 255)
+        }
+        c.drawRoundRect(rRect, rad, rad, rimPaint)
+
+        // Four corner brackets matching the rounded card radius.
+        val d = rad * 2f
+        val sweep = if (active) 48f else 38f
+        val halfSweep = sweep / 2f
+        gripPaint.color = mainCol
+        gripPaint.strokeWidth = dpf(if (active) 4f else 3.2f)
+
+        val corners = arrayOf(
+            floatArrayOf(rRect.left, rRect.top, 225f - halfSweep),
+            floatArrayOf(rRect.right - d, rRect.top, 315f - halfSweep),
+            floatArrayOf(rRect.right - d, rRect.bottom - d, 45f - halfSweep),
+            floatArrayOf(rRect.left, rRect.bottom - d, 135f - halfSweep),
+        )
+        for (k in corners) {
+            arcRect.set(k[0], k[1], k[0] + d, k[1] + d)
+            c.drawArc(arcRect, k[2], sweep, false, shadowPaint)
+            c.drawArc(arcRect, k[2], sweep, false, gripPaint)
+        }
+
+        // Four subtle edge pill bars when big enough to distinguish cleanly.
+        val barH = dpf(if (active) 22f else 15f).coerceAtMost(w * 0.24f)
+        val barV = dpf(if (active) 22f else 15f).coerceAtMost(h * 0.24f)
+        edgeBarPaint.color = when {
+            blocked -> Color.argb(220, 255, 69, 58)
+            active -> Color.WHITE
+            else -> Color.argb(150, 255, 255, 255)
+        }
+        if (w > dpf(72f)) {
+            val cx = w / 2f
+            c.drawLine(cx - barH, rRect.top, cx + barH, rRect.top, shadowPaint)
+            c.drawLine(cx - barH, rRect.top, cx + barH, rRect.top, edgeBarPaint)
+            c.drawLine(cx - barH, rRect.bottom, cx + barH, rRect.bottom, shadowPaint)
+            c.drawLine(cx - barH, rRect.bottom, cx + barH, rRect.bottom, edgeBarPaint)
+        }
+        if (h > dpf(72f)) {
+            val cy = h / 2f
+            c.drawLine(rRect.left, cy - barV, rRect.left, cy + barV, shadowPaint)
+            c.drawLine(rRect.left, cy - barV, rRect.left, cy + barV, edgeBarPaint)
+            c.drawLine(rRect.right, cy - barV, rRect.right, cy + barV, shadowPaint)
+            c.drawLine(rRect.right, cy - barV, rRect.right, cy + barV, edgeBarPaint)
+        }
+    }
+}
+
+/** Something on the home screen that can be moved or resized in edit mode. */
 @SuppressLint("ViewConstructor")
 class Cell(
     context: Context,
@@ -45,6 +160,8 @@ class Cell(
     private val longPressEdits: Boolean = true,
     /** For icons: put the minus this far left of centre instead of in the corner. */
     minusFromCentre: Int = -1,
+    /** True when edges and corners can be dragged to resize in real time. */
+    private val resizable: Boolean = false,
 ) : FrameLayout(context) {
     private val longPress = Runnable {
         if (!editor.editing) {
@@ -56,6 +173,8 @@ class Cell(
     }
     private val minus: View?
     private val sizePill: TextView?
+    private val handles: ResizeHandles?
+    private val dimBadge: TextView?
     private var jiggle: ObjectAnimator? = null
     private var downX = 0f
     private var downY = 0f
@@ -72,6 +191,29 @@ class Cell(
         clipChildren = false
         clipToPadding = false
         if (content != null) addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        handles = if (resizable && content != null) ResizeHandles(context).apply {
+            elevation = dpf(5f)
+            visibility = GONE
+        } else {
+            null
+        }
+        handles?.let { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) }
+        dimBadge = if (resizable && content != null) context.text(11.5f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = context.round(Color.argb(225, 22, 22, 26), dpf(12f)).apply {
+                setStroke(dp(1), Color.argb(90, 255, 255, 255))
+            }
+            elevation = dpf(10f)
+            visibility = GONE
+        } else {
+            null
+        }
+        dimBadge?.let {
+            addView(it, LayoutParams(LayoutParams.WRAP_CONTENT, dp(24), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(10)
+            })
+        }
         minus = if (removable && content != null) View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -79,22 +221,18 @@ class Cell(
                 setStroke(dp(1), Color.argb(70, 255, 255, 255))
             }
             foreground = context.getDrawable(R.drawable.ic_minus)
-            elevation = dpf(6f)
+            elevation = dpf(7f)
             visibility = GONE
         } else {
             null
         }
         minus?.let {
             if (minusFromCentre >= 0) {
-                // On the icon's top-left corner, overlapping it a little, so it
-                // moves with the icon instead of floating off to the side (the
-                // old offset was doubled and sat half an icon away). Counts stay top-right.
                 addView(it, LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                     leftMargin = -minusFromCentre + dp(3)
                     topMargin = dp(1)
                 })
             } else {
-                // Tucked inside the card's rounded corner (it used to hang off the edge).
                 addView(it, LayoutParams(dp(24), dp(24), Gravity.TOP or Gravity.START).apply {
                     leftMargin = dp(14)
                     topMargin = dp(14)
@@ -106,7 +244,7 @@ class Cell(
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(4), dp(10), dp(4))
             background = context.round(Palette.INK, dpf(12f))
-            elevation = dpf(6f)
+            elevation = dpf(7f)
             visibility = GONE
         } else {
             null
@@ -125,6 +263,64 @@ class Cell(
             }
         }
         editor.register(this)
+    }
+
+    fun setResizeState(active: Boolean, label: String?, blocked: Boolean) {
+        handles?.active = active
+        handles?.blocked = blocked
+        val db = dimBadge ?: return
+        if (active && label != null) {
+            db.text = label
+            db.visibility = VISIBLE
+            stopJiggle()
+            minus?.alpha = 0.2f
+            sizePill?.alpha = 0.2f
+        } else {
+            db.visibility = GONE
+            minus?.alpha = 1f
+            sizePill?.alpha = 1f
+            if (editor.editing && !editor.isFloating(this) && !placeholder && Prefs.animations(context)) startJiggle()
+        }
+    }
+
+    /** Re-sizes the cell's inner content immediately during drag-resize. */
+    fun relayoutLive(leftPx: Int, topPx: Int, rightPx: Int, bottomPx: Int) {
+        val w = (rightPx - leftPx).coerceAtLeast(1)
+        val h = (bottomPx - topPx).coerceAtLeast(1)
+        measure(
+            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+        )
+        layout(leftPx, topPx, leftPx + w, topPx + h)
+        content?.invalidateGlass()
+    }
+
+    /** Detects which resize edge/corner handle (if any) a touch down landed on. */
+    private fun resizeEdgeAt(x: Float, y: Float): Int {
+        if (!resizable || placeholder || handles?.visibility != VISIBLE) return 0
+        if (width < dp(48) || height < dp(48)) return 0
+        val corner = dp(28)
+        val edge = dp(18)
+        val nearL = x <= edge
+        val nearR = x >= width - edge
+        val nearT = y <= edge
+        val nearB = y >= height - edge
+        val inCornerL = x <= corner
+        val inCornerR = x >= width - corner
+        val inCornerT = y <= corner
+        val inCornerB = y >= height - corner
+        var flags = 0
+        when {
+            inCornerL && inCornerT -> flags = RESIZE_LEFT or RESIZE_TOP
+            inCornerR && inCornerT -> flags = RESIZE_RIGHT or RESIZE_TOP
+            inCornerR && inCornerB -> flags = RESIZE_RIGHT or RESIZE_BOTTOM
+            inCornerL && inCornerB -> flags = RESIZE_LEFT or RESIZE_BOTTOM
+            nearL -> flags = RESIZE_LEFT
+            nearR -> flags = RESIZE_RIGHT
+            nearT -> flags = RESIZE_TOP
+            nearB -> flags = RESIZE_BOTTOM
+        }
+        return flags
     }
 
     /** Has been on screen (so once it's off screen again, it's gone for good). */
@@ -146,18 +342,32 @@ class Cell(
     fun setEditing(want: Boolean, animate: Boolean = true) {
         // While lifted and dragged, it just floats: no badges, no wobble.
         val on = want && !editor.isFloating(this)
-        for (v in listOfNotNull(minus, sizePill)) {
+        for (v in listOfNotNull(minus, sizePill, handles)) {
             if (on && v.visibility != VISIBLE) {
                 v.visibility = VISIBLE
                 if (animate) {
-                    v.scaleX = 0f
-                    v.scaleY = 0f
-                    v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(260).setInterpolator(OvershootInterpolator(2.4f)).start()
+                    if (v === handles) {
+                        v.alpha = 0f
+                        v.animate().alpha(1f).setStartDelay(0).setDuration(220).start()
+                    } else {
+                        v.scaleX = 0f
+                        v.scaleY = 0f
+                        v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(260).setInterpolator(OvershootInterpolator(2.4f)).start()
+                    }
                 }
             } else if (!on && v.visibility == VISIBLE) {
-                if (animate) v.animate().scaleX(0f).scaleY(0f).setStartDelay(0).setDuration(160).withEndAction { v.visibility = GONE }.start() else v.visibility = GONE
+                if (animate) {
+                    if (v === handles) {
+                        v.animate().alpha(0f).setStartDelay(0).setDuration(140).withEndAction { v.visibility = GONE; v.alpha = 1f }.start()
+                    } else {
+                        v.animate().scaleX(0f).scaleY(0f).setStartDelay(0).setDuration(160).withEndAction { v.visibility = GONE }.start()
+                    }
+                } else {
+                    v.visibility = GONE
+                }
             }
         }
+        if (!on) dimBadge?.visibility = GONE
         if (on && !placeholder && Prefs.animations(context)) startJiggle() else stopJiggle()
     }
 
@@ -228,6 +438,10 @@ class Cell(
                 downY = e.rawY
                 dragging = false
                 parent?.requestDisallowInterceptTouchEvent(true)
+                val edge = if (!hit(minus, e) && !hit(sizePill, e)) resizeEdgeAt(e.x, e.y) else 0
+                if (edge != 0 && editor.startResize(this, edge, e.rawX, e.rawY)) {
+                    return true
+                }
                 animate().scaleX(1.03f).scaleY(1.03f).setDuration(120).start()
             }
             MotionEvent.ACTION_MOVE -> {
@@ -301,6 +515,15 @@ class Editor(private val host: Host) {
 
         /** Commit the drop; returns where (on screen) the item now sits, or null to just rebuild. */
         fun homeDrop(id: String): IntArray?
+
+        /** Begin real-time edge/corner resizing on [cell]. */
+        fun homeResizeStart(cell: Cell): Boolean = false
+
+        /** Update live pixel bounds and preview grid snapping while resizing [cell]. */
+        fun homeResizeUpdate(cell: Cell, edges: Int, rawDx: Float, rawDy: Float) {}
+
+        /** Finish resizing [cell], springing it into its snapped grid spot and persisting. */
+        fun homeResizeEnd(cell: Cell) {}
     }
 
     var editing = false
@@ -317,16 +540,34 @@ class Editor(private val host: Host) {
     private val cells = ArrayList<Cell>()
     private var floating: Cell? = null
     private var pendingUp = false
+    private var resizingCell: Cell? = null
+    private var resizeEdges = 0
+    private var resizeStartX = 0f
+    private var resizeStartY = 0f
 
     fun isFloating(c: Cell) = floating === c
+    val isResizing: Boolean get() = resizingCell != null
 
     /** Re-run the hover check without the finger moving (e.g. after the page turned). */
     fun rehover() {
         val c = floating ?: return
         if (draggingZone == "home") host.homeHover(c.itemId, lastX - grabX, lastY - grabY, lastX, lastY)
     }
-    val isDragging: Boolean get() = floating != null || pendingDrag
+    val isDragging: Boolean get() = floating != null || pendingDrag || resizingCell != null
     private var pendingDrag = false
+
+    fun startResize(c: Cell, edges: Int, rawX: Float, rawY: Float): Boolean {
+        if (!editing || floating != null || resizingCell != null || c.zone != "home") return false
+        if (!host.homeResizeStart(c)) return false
+        resizingCell = c
+        resizeEdges = edges
+        resizeStartX = rawX
+        resizeStartY = rawY
+        lastX = rawX
+        lastY = rawY
+        c.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        return true
+    }
 
     /** Asked to lift (the lift happens next frame); the root routes touches to us from now on. */
     fun willDrag(rawX: Float, rawY: Float) {
@@ -336,8 +577,24 @@ class Editor(private val host: Host) {
         lastY = rawY
     }
 
-    /** The root sends every touch here while something is being dragged. */
+    /** The root sends every touch here while something is being dragged or resized. */
     fun onTouch(e: MotionEvent) {
+        val rc = resizingCell
+        if (rc != null) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    lastX = e.rawX
+                    lastY = e.rawY
+                    host.homeResizeUpdate(rc, resizeEdges, e.rawX - resizeStartX, e.rawY - resizeStartY)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    resizingCell = null
+                    resizeEdges = 0
+                    host.homeResizeEnd(rc)
+                }
+            }
+            return
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 lastX = e.rawX
@@ -391,6 +648,13 @@ class Editor(private val host: Host) {
 
     fun exit() {
         if (!editing) return
+        resizingCell?.let { rc ->
+            resizingCell = null
+            resizeEdges = 0
+            host.homeResizeEnd(rc)
+        }
+        pendingDrag = false
+        pendingUp = false
         if (floating != null) drop()
         editing = false
         for (c in cells.filter { it.isAttachedToWindow }) c.setEditing(false)
@@ -438,18 +702,33 @@ class Editor(private val host: Host) {
         c.animate().scaleX(1.06f).scaleY(1.06f).alpha(0.96f).setDuration(160).start()
         grabX = if (centred) w / 2f else rawX - loc[0]
         grabY = if (centred) h / 2f else rawY - loc[1]
+        prevMoveX = lastX
+        prevMoveAt = android.os.SystemClock.uptimeMillis()
         dragTo(lastX, lastY)
         host.scrollerFor(c.zone)?.postOnAnimation(autoScroll)
     }
 
+    private var prevMoveX = 0f
+    private var prevMoveAt = 0L
+
     fun dragTo(rawX: Float, rawY: Float) {
         val c = floating ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = (now - prevMoveAt).coerceAtLeast(8L)
+        val vx = (rawX - prevMoveX) / dt
+        prevMoveX = rawX
+        prevMoveAt = now
         lastX = rawX
         lastY = rawY
         val oloc = IntArray(2)
         host.overlay.getLocationOnScreen(oloc)
         c.translationX = rawX - grabX - oloc[0]
         c.translationY = rawY - grabY - oloc[1]
+        // Subtle physical tilt while dragging sideways.
+        if (Prefs.animations(c.context)) {
+            val tilt = (vx * 2.8f).coerceIn(-5.5f, 5.5f)
+            c.rotation = c.rotation + (tilt - c.rotation) * 0.35f
+        }
         findTarget()
     }
 
@@ -462,7 +741,7 @@ class Editor(private val host: Host) {
             return
         }
         val now = System.currentTimeMillis()
-        if (now - lastSwap < 180) return
+        if (now - lastSwap < 110) return
         val cx = lastX - grabX + c.width / 2f
         val cy = lastY - grabY + c.height / 2f
         var best: Cell? = null
@@ -514,12 +793,14 @@ class Editor(private val host: Host) {
         }
         loc[0] = target[0]
         loc[1] = target[1]
+        c.animate().cancel()
         c.animate()
             .translationX((loc[0] - oloc[0]).toFloat())
             .translationY((loc[1] - oloc[1]).toFloat())
+            .rotation(0f)
             .scaleX(1f).scaleY(1f).alpha(1f)
-            .setInterpolator(Spring(0f))
-            .setDuration(320)
+            .setInterpolator(Spring(0.32f))
+            .setDuration(300)
             .withEndAction { finish() }
             .start()
     }
@@ -541,7 +822,7 @@ class Editor(private val host: Host) {
         val vto = any.viewTreeObserver
         vto.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (vto.isAlive) vto.removeOnPreDrawListener(this) else any.viewTreeObserver.removeOnPreDrawListener(this)
+                if (vto.isAlive) vto.removeOnPreDrawListener(this) else if (any.viewTreeObserver.isAlive) any.viewTreeObserver.removeOnPreDrawListener(this)
                 val loc = IntArray(2)
                 for (o in live(zone)) {
                     val old = before[o.itemId] ?: continue

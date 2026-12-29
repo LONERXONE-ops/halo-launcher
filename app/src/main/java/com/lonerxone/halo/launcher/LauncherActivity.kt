@@ -604,7 +604,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                 (v.parent as? ViewGroup)?.removeView(v)
                 val sizes = TEXT_SIZES[id]!!
                 val at = sizes.indexOfFirst { it.first == item.sx && it.second == item.sy }.coerceAtLeast(0)
-                Cell(this, editor, "home", id, v, sizeLabel = listOf("Small", "Wide", "Large")[at]).apply {
+                Cell(this, editor, "home", id, v, sizeLabel = "${item.sx} × ${item.sy}", resizable = HomeLayout.isResizable(id)).apply {
                     onRemove = { changed { HomeLayout.remove(this@LauncherActivity, id) } }
                     onSize = {
                         val n = sizes[(at + 1) % sizes.size]
@@ -631,7 +631,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                 val w = HomeWidgets.create(this, wid, this) ?: return null
                 widgets += w
                 val size = HomeLayout.sizeOf(item)
-                Cell(this, editor, "home", id, w, sizeLabel = HomeWidgets.SIZE_NAMES[size]).apply {
+                Cell(this, editor, "home", id, w, sizeLabel = "${item.sx} × ${item.sy}", resizable = HomeLayout.isResizable(id)).apply {
                     onRemove = { changed { HomeLayout.remove(this@LauncherActivity, id) } }
                     onSize = {
                         changed { HomeWidgets.setSize(this@LauncherActivity, wid, (size + 1) % 3) }
@@ -653,7 +653,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                 val fLabels = fp.getBoolean(Prefs.SHOW_LABELS, false)
                 val fSize = listOf(54, 62, 70)[fp.getInt(Prefs.HOME_ICON_SIZE, 1).coerceIn(0, 2)] - if (fLabels) 6 else 0
                 val tile = FolderTile(this, id, fsz, open = { v -> openFolder(id, v) }, launch = { a, v -> launch(a, v) }, iconDp = fSize, labels = fLabels)
-                Cell(this, editor, "home", id, tile, sizeLabel = HomeWidgets.SIZE_NAMES[fsz], longPressEdits = true).apply {
+                Cell(this, editor, "home", id, tile, sizeLabel = "${item.sx} × ${item.sy}", longPressEdits = true, resizable = HomeLayout.isResizable(id)).apply {
                     onRemove = { changed { HomeLayout.remove(this@LauncherActivity, id) } }
                     onSize = {
                         changed {
@@ -677,7 +677,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                     widgets += w
                 }
                 val stack = WidgetStack(this, id, list)
-                Cell(this, editor, "home", id, stack, sizeLabel = HomeWidgets.SIZE_NAMES[size]).apply {
+                Cell(this, editor, "home", id, stack, sizeLabel = "${item.sx} × ${item.sy}", resizable = HomeLayout.isResizable(id)).apply {
                     onRemove = { changed { HomeLayout.remove(this@LauncherActivity, id) } }
                     onSize = {
                         val (sx, sy) = HomeLayout.spansFor((size + 1) % 3)
@@ -1261,12 +1261,14 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
             if (android.os.Build.VERSION.SDK_INT >= 31 && r - l > 0 && b - t > 0 && (r - l != orr - ol || b - t != ob - ot)) {
                 try {
                     val d = resources.displayMetrics.density
-                    hv.updateAppWidgetSize(Bundle(), listOf(SizeF((r - l) / d, (b - t) / d)))
+                    val iw = ((r - l) - frame.paddingLeft - frame.paddingRight).coerceAtLeast(1) / d
+                    val ih = ((b - t) - frame.paddingTop - frame.paddingBottom).coerceAtLeast(1) / d
+                    hv.updateAppWidgetSize(Bundle(), listOf(SizeF(iw, ih)))
                 } catch (_: Throwable) {
                 }
             }
         }
-        return Cell(this, editor, "home", item.id, frame, sizeLabel = awNames[(item.sy - 1).coerceIn(0, 3)]).apply {
+        return Cell(this, editor, "home", item.id, frame, sizeLabel = "${item.sx} × ${item.sy}", resizable = HomeLayout.isResizable(item.id)).apply {
             onRemove = {
                 try {
                     widgetHost.deleteAppWidgetId(id)
@@ -1294,6 +1296,15 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
             "home" -> {
                 edgeSince = 0L
                 dropAt = null
+                dragBase = null
+                dragBaseId = null
+                solvedLayout = null
+                lastDisplacedKey = ""
+                for (o in grids) {
+                    o.invalidDrop = false
+                    o.merging = false
+                    o.setPreviewSmooth(null)
+                }
                 rebuildHome()
                 editor.lastDropped?.let { snapToItem(it) }
             }
@@ -1304,6 +1315,205 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
     /** Where the dragged item would land: page, column, row. */
     private var dropAt: IntArray? = null
     private var edgeSince = 0L
+    private var dragBase: List<HomeLayout.Item>? = null
+    private var dragBaseId: String? = null
+    private var solvedLayout: List<HomeLayout.Item>? = null
+    private var lastDisplacedKey = ""
+
+    /** Live resize session state. */
+    private var rsGrid: HomeGrid? = null
+    private var rsBase: HomeLayout.Item? = null
+    private var rsStartRect = android.graphics.Rect()
+    private var rsLastSpan: IntArray? = null
+    private var rsSolved: List<HomeLayout.Item>? = null
+    private var rsValid = true
+    private var rsBlocked = false
+    private val rsTmpRect = android.graphics.RectF()
+
+    override fun homeResizeStart(cell: Cell): Boolean {
+        val item = HomeLayout.get(this, cell.itemId) ?: return false
+        val g = grids.getOrNull(item.page) ?: return false
+        rsGrid = g
+        rsBase = item.copy()
+        rsStartRect.set(cell.left, cell.top, cell.right, cell.bottom)
+        rsLastSpan = intArrayOf(item.col, item.row, item.sx, item.sy)
+        rsSolved = null
+        rsValid = true
+        rsBlocked = false
+        dragBase = HomeLayout.all(this).map { it.copy() }
+        dragBaseId = item.id
+        cell.elevation = cell.dpf(18f)
+        cell.setResizeState(true, "${item.sx} × ${item.sy}", blocked = false)
+        g.invalidDrop = false
+        g.setPreviewSmooth(rsLastSpan, previewRadiusFor(item.id))
+        return true
+    }
+
+    override fun homeResizeUpdate(cell: Cell, edges: Int, rawDx: Float, rawDy: Float) {
+        val g = rsGrid ?: return
+        val base = rsBase ?: return
+        val snapshot = dragBase ?: return
+        val cw = g.cellW()
+        val ch = g.cellH()
+        val gap = dpf(12f)
+        val bounds = HomeLayout.sizeBounds(base.id)
+        val minW = (bounds[0].coerceAtMost(HomeLayout.COLS) * cw - gap).coerceAtLeast(dpf(44f))
+        val maxW = (bounds[2].coerceAtMost(HomeLayout.COLS) * cw - gap).coerceAtLeast(minW)
+        val minH = (bounds[1].coerceAtMost(HomeLayout.rows) * ch - gap).coerceAtLeast(dpf(44f))
+        val maxH = (bounds[3].coerceAtMost(HomeLayout.rows) * ch - gap).coerceAtLeast(minH)
+        val limL = g.paddingLeft + gap / 2f
+        val limT = g.paddingTop + gap / 2f
+        val limR = g.width - g.paddingRight - gap / 2f
+        val limB = g.height - g.paddingBottom - gap / 2f
+
+        var l = rsStartRect.left.toFloat()
+        var t = rsStartRect.top.toFloat()
+        var r = rsStartRect.right.toFloat()
+        var b = rsStartRect.bottom.toFloat()
+
+        if ((edges and RESIZE_LEFT) != 0) l = (l + rawDx).coerceIn(maxOf(limL, r - maxW), r - minW)
+        if ((edges and RESIZE_RIGHT) != 0) r = (r + rawDx).coerceIn(l + minW, minOf(limR, l + maxW))
+        if ((edges and RESIZE_TOP) != 0) t = (t + rawDy).coerceIn(maxOf(limT, b - maxH), b - minH)
+        if ((edges and RESIZE_BOTTOM) != 0) b = (b + rawDy).coerceIn(t + minH, minOf(limB, t + maxH))
+
+        cell.relayoutLive(l.toInt(), t.toInt(), r.toInt(), b.toInt())
+
+        // Compute nearest snapped grid footprint.
+        val rawSx = Math.round(((r - l) + gap) / cw).coerceIn(bounds[0].coerceAtMost(HomeLayout.COLS), bounds[2].coerceAtMost(HomeLayout.COLS))
+        val rawSy = Math.round(((b - t) + gap) / ch).coerceIn(bounds[1].coerceAtMost(HomeLayout.rows), bounds[3].coerceAtMost(HomeLayout.rows))
+        val rawCol = if ((edges and RESIZE_LEFT) != 0) {
+            (Math.round((r - g.paddingLeft + gap / 2f) / cw) - rawSx)
+        } else {
+            Math.round((l - g.paddingLeft - gap / 2f) / cw)
+        }.coerceIn(0, (HomeLayout.COLS - rawSx).coerceAtLeast(0))
+        val rawRow = if ((edges and RESIZE_TOP) != 0) {
+            (Math.round((b - g.paddingTop + gap / 2f) / ch) - rawSy)
+        } else {
+            Math.round((t - g.paddingTop - gap / 2f) / ch)
+        }.coerceIn(0, (HomeLayout.rows - rawSy).coerceAtLeast(0))
+
+        val span = intArrayOf(rawCol, rawRow, rawSx, rawSy)
+        if (rsLastSpan?.contentEquals(span) == true) return
+        val probe = HomeLayout.Item(base.id, base.page, rawCol, rawRow, rawSx, rawSy)
+        val solved = HomeLayout.solveMove(snapshot, probe)
+        rsBlocked = solved == null
+        rsLastSpan = span
+        if (solved != null) {
+            rsSolved = solved
+            rsValid = true
+            applyDisplacements(g, solved, base.id)
+        } else {
+            rsValid = false
+        }
+        g.invalidDrop = rsBlocked
+        g.setPreviewSmooth(span, previewRadiusFor(base.id))
+        cell.setResizeState(true, "$rawSx × $rawSy", blocked = rsBlocked)
+        cell.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    override fun homeResizeEnd(cell: Cell) {
+        val g = rsGrid
+        val base = rsBase
+        val span = if (rsValid) rsLastSpan else rsSolved?.firstOrNull { it.id == base?.id }?.let { intArrayOf(it.col, it.row, it.sx, it.sy) }
+        val solved = rsSolved
+        val destRect = if (g != null && base != null && span != null) {
+            g.rectOf(span[0], span[1], span[2], span[3], rsTmpRect)
+            android.graphics.Rect(destLeft(rsTmpRect), destTop(rsTmpRect), destRight(rsTmpRect), destBottom(rsTmpRect))
+        } else null
+        cell.setResizeState(false, null, blocked = false)
+        cell.elevation = 0f
+        g?.invalidDrop = false
+        g?.setPreviewSmooth(null)
+        rsGrid = null
+        rsBase = null
+        rsLastSpan = null
+        rsSolved = null
+        dragBase = null
+        dragBaseId = null
+        lastDisplacedKey = ""
+
+        if (base != null && span != null && solved != null && g != null && destRect != null) {
+            val fromL = cell.left
+            val fromT = cell.top
+            val fromR = cell.right
+            val fromB = cell.bottom
+            HomeLayout.resizeAt(this, base.id, base.page, span[0], span[1], span[2], span[3], solved)
+            if (Prefs.animations(this) && (fromL != destRect.left || fromT != destRect.top || fromR != destRect.right || fromB != destRect.bottom)) {
+                android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 240L
+                    interpolator = Spring(0.2f)
+                    addUpdateListener { va ->
+                        val f = va.animatedValue as Float
+                        cell.relayoutLive(
+                            (fromL + (destRect.left - fromL) * f).toInt(),
+                            (fromT + (destRect.top - fromT) * f).toInt(),
+                            (fromR + (destRect.right - fromR) * f).toInt(),
+                            (fromB + (destRect.bottom - fromB) * f).toInt(),
+                        )
+                    }
+                    addListener(object : android.animation.AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: android.animation.Animator) {
+                            if (!isFinishing && !isDestroyed) rebuildHome()
+                        }
+                    })
+                    start()
+                }
+            } else {
+                rebuildHome()
+            }
+        } else {
+            rebuildHome()
+        }
+    }
+
+    private fun destLeft(r: android.graphics.RectF) = Math.round(r.left)
+    private fun destTop(r: android.graphics.RectF) = Math.round(r.top)
+    private fun destRight(r: android.graphics.RectF) = Math.round(r.right)
+    private fun destBottom(r: android.graphics.RectF) = Math.round(r.bottom)
+
+    private fun previewRadiusFor(id: String) = if (id.startsWith("app:") || id.startsWith("folder:") && HomeLayout.get(this, id)?.let { it.sx == 1 && it.sy == 1 } == true) dpf(20f) else dpf(26f)
+
+    /** Smoothly slides colliding neighbors to their proposed positions without rebuilding the grid. */
+    private fun applyDisplacements(g: HomeGrid, solved: List<HomeLayout.Item>?, ignoreId: String) {
+        val base = dragBase ?: return
+        val map = solved?.associateBy { it.id } ?: base.associateBy { it.id }
+        val key = g.page.toString() + "|" + (solved?.filter { it.page == g.page }?.joinToString { "${it.id}:${it.col},${it.row}" } ?: "base")
+        if (key == lastDisplacedKey) return
+        lastDisplacedKey = key
+        val targetR = android.graphics.RectF()
+        val dur = if (Prefs.animations(this)) 220L else 0L
+        for (i in 0 until g.childCount) {
+            val child = g.getChildAt(i) as? Cell ?: continue
+            if (child.itemId == ignoreId) continue
+            val dest = map[child.itemId] ?: continue
+            if (dest.page != g.page) continue
+            g.rectOf(dest.col, dest.row, dest.sx, dest.sy, targetR)
+            val dx = targetR.left - child.left
+            val dy = targetR.top - child.top
+            if (abs(child.translationX - dx) < 0.5f && abs(child.translationY - dy) < 0.5f) continue
+            child.animate().cancel()
+            if (dur > 0L) {
+                child.animate().translationX(dx).translationY(dy).setDuration(dur).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
+            } else {
+                child.translationX = dx
+                child.translationY = dy
+            }
+        }
+    }
+
+    private fun resetDisplacements(g: HomeGrid) {
+        val dur = if (Prefs.animations(this)) 200L else 0L
+        for (i in 0 until g.childCount) {
+            val child = g.getChildAt(i) as? Cell ?: continue
+            if (child.translationX == 0f && child.translationY == 0f) continue
+            child.animate().cancel()
+            if (dur > 0L) child.animate().translationX(0f).translationY(0f).setDuration(dur).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+            else {
+                child.translationX = 0f
+                child.translationY = 0f
+            }
+        }
+    }
 
     /** Where an item dropped right now would go into (a folder or stack), or null. */
     private var mergeInto: String? = null
@@ -1351,6 +1561,12 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
 
     override fun homeHover(id: String, left: Float, top: Float, fingerX: Float, fingerY: Float) {
         val item = HomeLayout.get(this, id) ?: return
+        if (dragBase == null || dragBaseId != id) {
+            dragBase = HomeLayout.all(this).map { it.copy() }
+            dragBaseId = id
+            solvedLayout = null
+            lastDisplacedKey = ""
+        }
         hoverArgs = floatArrayOf(left, top, fingerX, fingerY)
         hoverId = id
         // Make sure there's an empty page at the end to drag onto.
@@ -1385,7 +1601,7 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
             (id.startsWith("app:") && (under.id.startsWith("app:") || under.id.startsWith("folder:"))) ||
                 (id.startsWith("w:") && (under.id.startsWith("w:") || under.id.startsWith("stack:")) && under.sx == item.sx && under.sy == item.sy)
             )
-        if (canMerge && under != null) {
+        if (canMerge) {
             val r = g.rectOf(under.col, under.row, under.sx, under.sy, tmpRectF)
             val fx = fingerX - loc[0]
             val fy = fingerY - loc[1]
@@ -1395,9 +1611,19 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
                 if (mergeInto != under.id) {
                     mergeInto = under.id
                     dropAt = null
-                    for (o in grids) o.preview = null
+                    solvedLayout = null
+                    lastDisplacedKey = ""
+                    resetDisplacements(g)
+                    for (o in grids) {
+                        if (o !== g) {
+                            o.merging = false
+                            o.invalidDrop = false
+                            o.setPreviewSmooth(null)
+                        }
+                    }
                     g.merging = true
-                    g.preview = intArrayOf(under.col, under.row, under.sx, under.sy)
+                    g.invalidDrop = false
+                    g.setPreviewSmooth(intArrayOf(under.col, under.row, under.sx, under.sy), previewRadiusFor(under.id))
                     g.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                 }
                 return
@@ -1408,19 +1634,39 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
             g.merging = false
         }
 
-        // The cell under the item's top-left corner (rounded to the nearest).
-        val col = Math.round((left - loc[0] - g.paddingLeft) / g.cellW())
-        val row = Math.round((top - loc[1] - g.paddingTop) / g.cellH())
-        val spot = HomeLayout.nearestFree(this, page, col.coerceIn(0, HomeLayout.COLS - item.sx), row.coerceIn(0, HomeLayout.rows - item.sy), item.sx, item.sy, id)
-        val next = spot?.let { intArrayOf(page, it.first, it.second) }
-        if (next == null || dropAt?.contentEquals(next) != true) {
-            if (next != null && dropAt != null) g.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        // Dynamic real-time placement: try exact cell under top-left (reflowing neighbors out of the way).
+        val rawCol = Math.round((left - loc[0] - g.paddingLeft) / g.cellW()).coerceIn(0, (HomeLayout.COLS - item.sx).coerceAtLeast(0))
+        val rawRow = Math.round((top - loc[1] - g.paddingTop) / g.cellH()).coerceIn(0, (HomeLayout.rows - item.sy).coerceAtLeast(0))
+        val snapshot = dragBase ?: return
+        val probe = HomeLayout.Item(id, page, rawCol, rawRow, item.sx, item.sy)
+        val solved = HomeLayout.solveMove(snapshot, probe)
+        val targetCol: Int
+        val targetRow: Int
+        if (solved != null) {
+            targetCol = rawCol
+            targetRow = rawRow
+            solvedLayout = solved
+        } else {
+            val spot = HomeLayout.nearestFree(this, page, rawCol, rawRow, item.sx, item.sy, id) ?: return
+            targetCol = spot.first
+            targetRow = spot.second
+            solvedLayout = null
+        }
+        val next = intArrayOf(page, targetCol, targetRow)
+        if (dropAt?.contentEquals(next) != true) {
+            if (dropAt != null) g.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             dropAt = next
             for (o in grids) {
-                o.preview = null
-                o.merging = false
+                if (o !== g) {
+                    o.merging = false
+                    o.invalidDrop = false
+                    o.setPreviewSmooth(null)
+                    resetDisplacements(o)
+                }
             }
-            if (next != null) g.preview = intArrayOf(next[1], next[2], item.sx, item.sy)
+            g.invalidDrop = false
+            g.setPreviewSmooth(intArrayOf(targetCol, targetRow, item.sx, item.sy), previewRadiusFor(id))
+            if (solved != null) applyDisplacements(g, solved, id) else resetDisplacements(g)
         }
     }
 
@@ -1429,11 +1675,24 @@ class LauncherActivity : Activity(), Drawer.Host, WidgetActions, Editor.Host, Fo
         edgeQueued = false
         val m = mergeInto
         mergeInto = null
-        for (o in grids) o.merging = false
+        val solved = solvedLayout
+        solvedLayout = null
+        dragBase = null
+        dragBaseId = null
+        lastDisplacedKey = ""
+        for (o in grids) {
+            o.merging = false
+            o.invalidDrop = false
+        }
         if (m != null) {
             val target = HomeLayout.get(this, m)
             merge(id, m)
             return target?.let { screenOf(it.page, it.col, it.row, it.sx, it.sy) }
+        }
+        if (solved != null) {
+            HomeLayout.applySolved(this, solved)
+            val item = HomeLayout.get(this, id) ?: return null
+            return screenOf(item.page, item.col, item.row, item.sx, item.sy)
         }
         val d = dropAt ?: return HomeLayout.get(this, id)?.let { screenOf(it.page, it.col, it.row, it.sx, it.sy) }
         HomeLayout.moveTo(this, id, d[0], d[1], d[2])
