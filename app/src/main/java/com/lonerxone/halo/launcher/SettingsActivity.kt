@@ -430,6 +430,13 @@ class SettingsActivity : Activity() {
             setImageResource(R.drawable.ic_search)
             imageTintList = ColorStateList.valueOf(text2())
         }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) })
+        val clearBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = ColorStateList.valueOf(text2())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            visibility = View.GONE
+            contentDescription = "Clear search"
+        }
         val field = EditText(this).apply {
             hint = "Search settings"
             setHintTextColor(text2())
@@ -439,8 +446,10 @@ class SettingsActivity : Activity() {
             isSingleLine = true
             setPadding(0, 0, 0, 0)
         }
+        clearBtn.setOnClickListener { field.setText("") }
         box.addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(12) })
+        box.addView(clearBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(6) })
         val results = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -452,6 +461,7 @@ class SettingsActivity : Activity() {
             override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(e: android.text.Editable?) {
                 val q = e?.toString().orEmpty().trim().lowercase()
+                clearBtn.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
                 for (i in first until col.childCount) col.getChildAt(i).visibility = if (q.isEmpty()) View.VISIBLE else View.GONE
                 results.removeAllViews()
                 results.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
@@ -474,25 +484,38 @@ class SettingsActivity : Activity() {
         })
     }
 
-    /** Every setting by name, the words people use for it, and its page. */
+    /** Every page and key setting by name, search words, and destination page. */
     private val searchIndex: List<Triple<String, String, Page>> by lazy {
         listOf(
-            Triple("Liquid Glass or Solid", "theme glass solid blur frost dispersion shine tint dark light", Page.THEME),
+            Triple("Liquid Glass or Solid", "theme glass solid blur frost shine tint dark light", Page.THEME),
+            Triple("Chromatic dispersion", "rainbow prism lens glass refraction light", Page.THEME),
+            Triple("Adaptive colour", "adaptive color palette tint wallpaper dynamic", Page.THEME),
             Triple("Wallpapers", "wallpaper picture background browse daily photos", Page.MENU),
-            Triple("Background picture", "background hero picture photo", Page.LOOK),
-            Triple("Animations", "animation motion open close page transition bounce speed", Page.MOTION),
-            Triple("Clock face and colour", "clock time date font colour color glass hours seconds", Page.CLOCK),
-            Triple("Icons and icon packs", "icon pack shape size labels themed", Page.ICONS),
-            Triple("Dock", "dock bar bottom apps badges", Page.DOCK),
-            Triple("Widgets", "widget battery weather calendar music notes stack", Page.WIDGETS),
-            Triple("App list", "drawer app list sort order columns horizontal vertical search", Page.DRAWER),
-            Triple("Gestures", "gesture swipe double tap lock long press hold edit", Page.GESTURES),
+            Triple("Background picture", "background hero picture photo wallpaper access", Page.LOOK),
+            Triple("Animations", "animation motion speed calm instant", Page.MOTION),
+            Triple("Opening an app", "open animation zoom reveal fade transition", Page.MOTION),
+            Triple("Turning pages", "page effect slide depth zoom cube cards carousel", Page.MOTION),
+            Triple("Clock face and colour", "clock time date font colour color glass", Page.CLOCK),
+            Triple("Two tone minutes", "clock minutes fade accent two tone", Page.CLOCK),
+            Triple("Leading zero and hours", "clock 24 hour 12 hour zero separator shadow", Page.CLOCK),
+            Triple("Date style", "date calendar header format", Page.CLOCK),
+            Triple("Icons and icon packs", "icon pack look style liquid glass white line normal", Page.ICONS),
+            Triple("Icon size and names", "home icon size large labels names hide show", Page.ICONS),
+            Triple("Dock", "dock bar bottom apps style glass solid clear", Page.DOCK),
+            Triple("Notification counts", "dock badges unread red dot", Page.DOCK),
+            Triple("Widgets", "widget battery weather calendar music notes stack resize", Page.WIDGETS),
+            Triple("App list", "drawer app list columns horizontal vertical search", Page.DRAWER),
+            Triple("Sort A to Z", "drawer order arrange alphabetical reset", Page.DRAWER),
+            Triple("Gestures", "gesture swipe double tap press hold edit", Page.GESTURES),
             Triple("Hold to edit", "long press delay edit mode hold time", Page.GESTURES),
+            Triple("Double tap to lock", "lock screen fingerprint halo", Page.GESTURES),
+            Triple("Swipe down opens", "notification center shade halo android", Page.GESTURES),
             Triple("Weather", "weather city location temperature", Page.WEATHER),
-            Triple("Halo", "halo island link", Page.HALO),
-            Triple("Backup and restore", "backup restore file export import", Page.BACKUP),
-            Triple("Updates", "update version new download install", Page.UPDATES),
-            Triple("About", "about credits licences version lonerxone", Page.ABOUT),
+            Triple("Fahrenheit and steps goal", "units celsius fahrenheit daily steps", Page.WEATHER),
+            Triple("Halo", "halo island link companion", Page.HALO),
+            Triple("Backup and restore", "backup restore file export import json", Page.BACKUP),
+            Triple("Updates", "update version new download install github", Page.UPDATES),
+            Triple("About and reset", "about credits licences version lonerxone reset everything", Page.ABOUT),
         )
     }
 
@@ -555,6 +578,7 @@ class SettingsActivity : Activity() {
 
         searchBox(col)
 
+        section(col, "Appearance")
         col.addView(group(
             nav(R.drawable.ic_glass, "Theme", if (Glass.enabled(this)) "Liquid Glass" else "Solid") { go(Page.THEME) },
             nav(R.drawable.ic_image, "Wallpapers", "Browse, search, your photos, change daily") { startActivity(Intent(this, WallpaperActivity::class.java)) },
@@ -563,22 +587,25 @@ class SettingsActivity : Activity() {
             nav(R.drawable.ic_apps, "Icons", (Icons.NAMES[Icons.style(this)] ?: "Normal") + IconPacks.current(this).let { p -> if (p.isEmpty()) "" else " · " + (IconPacks.installed(this).firstOrNull { it.pkg == p }?.label ?: "icon pack") }) { go(Page.ICONS) },
             nav(R.drawable.ic_dock, "Dock", "${Prefs.list(this, Prefs.DOCK).size.takeIf { it > 0 } ?: 5} apps · " + DockBar.NAMES.getOrElse(DockBar.style(this)) { "Glass" }) { go(Page.DOCK) },
         ))
-        gap(col, 12)
+        section(col, "Layout and feel")
         col.addView(group(
-            nav(R.drawable.ic_gesture, "Animations", Motion.OPEN_NAMES.getOrElse(Motion.open(this)) { "Zoom" } + " · " + Motion.PAGE_NAMES.getOrElse(Motion.page(this)) { "Depth" }) { go(Page.MOTION) },
+            nav(R.drawable.ic_motion, "Animations", Motion.OPEN_NAMES.getOrElse(Motion.open(this)) { "Zoom" } + " · " + Motion.PAGE_NAMES.getOrElse(Motion.page(this)) { "Depth" }) { go(Page.MOTION) },
             nav(R.drawable.ic_apps, "App list", (if (Prefs.get(this).getInt(Prefs.DRAWER_LAYOUT, 0) == 1) "Horizontal" else "Vertical") + " · " + (if (Prefs.get(this).getInt(Prefs.DRAWER_COLS, 0) == 1) "5" else "4") + " across") { go(Page.DRAWER) },
             nav(R.drawable.ic_widgets, "Widgets", "${HomeWidgets.ALL.count { Prefs.widgetOn(this, it.id) }} on home screen") { go(Page.WIDGETS) },
             nav(R.drawable.ic_gesture, "Gestures", "Swipe, double tap, press and hold") { go(Page.GESTURES) },
+        ))
+        section(col, "Utilities")
+        col.addView(group(
             nav(R.drawable.w_sun, "Weather", Prefs.get(this).getString(Prefs.WEATHER_CITY, "").orEmpty().ifEmpty { if (Weather.locationAllowed(this)) "Your location" else "Not set" }) { go(Page.WEATHER) },
             nav(R.drawable.ic_eye_off, "Hidden apps", "${Prefs.list(this, Prefs.HIDDEN).size} hidden") {
                 startActivity(Intent(this, PickAppsActivity::class.java).putExtra("key", Prefs.HIDDEN).putExtra("max", 0))
             },
+            nav(R.drawable.ic_backup, "Backup & restore", "Keep your whole setup in a file") { go(Page.BACKUP) },
         ))
-        gap(col, 12)
+        section(col, "Halo and info")
         col.addView(group(
             nav(R.drawable.ic_halo, "Halo", if (HaloLink.alive()) "Linked" else if (HaloLink.installed(this)) "Not running" else "Not installed") { go(Page.HALO) },
-            nav(R.drawable.ic_arrow_down, "Backup & restore", "Keep your whole setup in a file") { go(Page.BACKUP) },
-            nav(R.drawable.ic_info, "Take the tour", "How Halo Launcher works, and what every setting does") {
+            nav(R.drawable.ic_tour, "Take the tour", "How Halo Launcher works, and what every setting does") {
                 startActivity(Intent(this, OnboardingActivity::class.java))
             },
             nav(R.drawable.ic_update, "Updates", "v${version()} · " + when {
@@ -656,13 +683,13 @@ class SettingsActivity : Activity() {
         ringBox.addView(ImageView(this).apply { setImageResource(R.drawable.logo_launcher) }, FrameLayout.LayoutParams(dp(88), dp(88), Gravity.CENTER))
         hero.addView(ringBox, LinearLayout.LayoutParams(dp(132), dp(132)))
         hero.addView(text(24f, Palette.INK, bold = true).apply {
-            text = if (newer && rel != null) "${rel.tag} is ready" else "Halo Launcher v${version()}"
+            text = if (newer) "${rel.tag} is ready" else "Halo Launcher v${version()}"
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, 0)
         })
         val sub = when {
             downloading >= 0f -> pctText(downloading, rel)
-            newer -> "You have v${version()}" + if (rel != null && rel.size > 0) "  ·  ${"%.1f".format(rel.size / 1_048_576.0)} MB download" else ""
+            newer -> "You have v${version()}" + if (rel.size > 0) "  ·  ${"%.1f".format(rel.size / 1_048_576.0)} MB download" else ""
             updateStatus == "You're up to date" -> "You're on the latest version"
             else -> updateStatus
         }
@@ -673,14 +700,14 @@ class SettingsActivity : Activity() {
         }.also { pctView = it; statusView = it })
         val btnText = when {
             downloading >= 0f -> null
-            newer && rel != null -> "Download and install"
+            newer -> "Download and install"
             updateStatus == "Checking…" -> "Checking…"
             else -> "Check for updates"
         }
         if (btnText != null) {
             hero.addView(button(btnText) {
                 when {
-                    newer && rel != null -> install(rel)
+                    newer -> install(rel)
                     updateStatus != "Checking…" -> check()
                 }
             }.also { progressView = it }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply { topMargin = dp(18) })
@@ -700,7 +727,7 @@ class SettingsActivity : Activity() {
 
         val (headline, sections) = ReleaseNotes.parse(rel?.notes.orEmpty())
         if (sections.isNotEmpty() || headline.isNotEmpty()) {
-            section(col, if (newer && rel != null) "What's new in ${rel.tag}" else "In this version")
+            section(col, if (newer) "What's new in ${rel.tag}" else "In this version")
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(20), dp(18), dp(20), dp(16))
@@ -761,7 +788,7 @@ class SettingsActivity : Activity() {
         val haloNewer = installed != null && hl != null && hl.build > Updater.buildOf(installed)
         val summary = when {
             installed == null -> "Not installed · the dynamic island made for this launcher"
-            haloNewer && hl != null -> "v$installed installed · ${hl.tag} is out"
+            haloNewer -> "v$installed installed · ${hl.tag} is out"
             hl != null -> "v$installed · up to date"
             else -> "v$installed"
         }
@@ -1822,7 +1849,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun widgetsPage(col: LinearLayout) {
-        note(col, "Press and hold the home screen to drag a widget anywhere. Drop one on another of the same size to stack them.")
+        note(col, "Press and hold the home screen to move a widget anywhere or drag any edge or corner to resize it freely. Drop one on another of the same size to stack them.")
         val actions = object : WidgetActions {
             override fun askPermission(permission: String) = requestPermissions(arrayOf(permission), 6)
             override fun openSettingsPage(page: String) = go(Page.WEATHER)

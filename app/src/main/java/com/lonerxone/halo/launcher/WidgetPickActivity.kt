@@ -6,12 +6,20 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -32,6 +40,11 @@ class WidgetPickActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)
+        window.decorView.setBackgroundColor(Color.BLACK)
+        window.insetsController?.setSystemBarsAppearance(
+            0,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+        )
         host = AppWidgetHost(applicationContext, LauncherActivity.WIDGET_HOST_ID)
         val awm = AppWidgetManager.getInstance(this)
         val providers = try {
@@ -40,85 +53,161 @@ class WidgetPickActivity : Activity() {
             emptyList()
         }
         val pm = packageManager
-        val byApp = providers.groupBy { it.provider.packageName }.toList().sortedBy { (pkg, _) ->
-            try {
-                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().lowercase()
-            } catch (_: Exception) {
-                pkg
-            }
-        }
+        val adaptive = Prefs.get(this).getInt(Prefs.ADAPTIVE, Palette.ADAPT_OFF) != Palette.ADAPT_OFF
+        val cardFill = if (adaptive) Palette.TILE else Color.rgb(17, 17, 19)
+        val text2 = if (adaptive) Palette.GREY else Color.rgb(142, 142, 150)
+        val cardStroke = Color.argb(16, 255, 255, 255)
+        val divider = Color.argb(14, 255, 255, 255)
 
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(24))
-        }
-        col.addView(text(30f, Palette.INK, bold = true).apply {
-            text = "Add a widget"
-            setPadding(dp(6), dp(24), 0, dp(4))
-        })
-        col.addView(text(13.5f, Palette.WHITE70, lines = 3).apply {
-            text = "Widgets sit on your second page. Tap one to add it."
-            setPadding(dp(6), 0, 0, dp(16))
-        })
-        for ((pkg, list) in byApp) {
+        val byApp = providers.groupBy { it.provider.packageName }.toList().map { (pkg, list) ->
             val appName = try {
                 pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
             } catch (_: Exception) {
                 pkg
             }
-            col.addView(text(12.5f, Palette.WHITE50, bold = true).apply {
-                text = appName.uppercase()
-                letterSpacing = 0.1f
-                setPadding(dp(8), dp(16), 0, dp(8))
-            })
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = round(Color.rgb(28, 28, 30), dpf(24f))
+            Triple(appName, pkg, list)
+        }.sortedBy { it.first.lowercase() }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(28))
+        }
+        val back = ImageView(this).apply {
+            setImageResource(R.drawable.ic_back)
+            imageTintList = ColorStateList.valueOf(Palette.INK)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(cardFill)
             }
-            for (info in list) {
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    setOnClickListener { pick(info) }
+            contentDescription = "Back"
+            setOnClickListener { finish() }
+        }
+        col.addView(back, LinearLayout.LayoutParams(dp(42), dp(42)).apply { bottomMargin = dp(24) })
+        col.addView(text(30f, Palette.INK, bold = true).apply {
+            text = "Add a widget"
+            setPadding(dp(6), 0, dp(6), dp(4))
+        })
+        col.addView(text(14f, text2, lines = 3).apply {
+            text = "Tap a widget to add it to your home screen, then drag any edge or corner to resize it."
+            setPadding(dp(6), 0, dp(6), dp(16))
+        })
+
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun populate(q: String) {
+            listBox.removeAllViews()
+            var shownAny = false
+            for ((appName, _, list) in byApp) {
+                val filtered = if (q.isEmpty()) list else list.filter {
+                    appName.lowercase().contains(q) || it.loadLabel(pm).orEmpty().lowercase().contains(q)
                 }
-                val preview = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    background = round(Color.argb(30, 255, 255, 255), dpf(12f))
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                }
-                row.addView(preview, LinearLayout.LayoutParams(dp(84), dp(64)))
-                io.execute {
-                    val d = try {
-                        info.loadPreviewImage(this, 0) ?: info.loadIcon(this, 0)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    runOnUiThread { if (!isDestroyed && !isFinishing) preview.setImageDrawable(d) }
-                }
-                val texts = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(14), 0, 0, 0)
-                }
-                texts.addView(text(15f, Palette.INK, bold = true, lines = 2).apply { text = info.loadLabel(pm) })
-                val d = resources.displayMetrics.density
-                val cells = "${((info.minWidth / d + 30) / 70).toInt().coerceAtLeast(1)} × ${((info.minHeight / d + 30) / 70).toInt().coerceAtLeast(1)}"
-                texts.addView(text(12f, Palette.WHITE50).apply {
-                    text = cells
-                    setPadding(0, dp(3), 0, 0)
+                if (filtered.isEmpty()) continue
+                shownAny = true
+                listBox.addView(text(13f, text2, bold = true).apply {
+                    text = appName
+                    setPadding(dp(20), dp(20), dp(20), dp(8))
                 })
-                row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                card.addView(row)
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = round(cardFill, dpf(24f)).apply { setStroke(dp(1), cardStroke) }
+                }
+                filtered.forEachIndexed { idx, info ->
+                    if (idx > 0) card.addView(View(this).apply { setBackgroundColor(divider) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                        marginStart = dp(20)
+                        marginEnd = dp(20)
+                    })
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(16), dp(12), dp(16), dp(12))
+                        setOnClickListener { pick(info) }
+                    }
+                    val preview = ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        background = round(Color.argb(26, 255, 255, 255), dpf(12f))
+                        setPadding(dp(4), dp(4), dp(4), dp(4))
+                    }
+                    row.addView(preview, LinearLayout.LayoutParams(dp(84), dp(64)))
+                    io.execute {
+                        val d = try {
+                            info.loadPreviewImage(this, 0) ?: info.loadIcon(this, 0)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        runOnUiThread { if (!isDestroyed && !isFinishing) preview.setImageDrawable(d) }
+                    }
+                    val texts = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(14), 0, 0, 0)
+                    }
+                    texts.addView(text(15f, Palette.INK, bold = true, lines = 2).apply { text = info.loadLabel(pm) })
+                    val d = resources.displayMetrics.density
+                    val cells = "${((info.minWidth / d + 30) / 70).toInt().coerceAtLeast(1)} × ${((info.minHeight / d + 30) / 70).toInt().coerceAtLeast(1)}"
+                    texts.addView(text(12.5f, text2).apply {
+                        text = cells
+                        setPadding(0, dp(3), 0, 0)
+                    })
+                    row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    card.addView(row)
+                }
+                listBox.addView(card)
             }
-            col.addView(card)
+            if (!shownAny) {
+                listBox.addView(text(14f, text2).apply {
+                    text = if (byApp.isEmpty()) "No widgets found on this phone." else "No matching widgets."
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(32), 0, dp(32))
+                })
+            }
         }
-        if (byApp.isEmpty()) {
-            col.addView(text(14f, Palette.WHITE70).apply { text = "No widgets found on this phone." })
+
+        val searchBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(10), 0)
+            background = round(cardFill, dpf(24f)).apply { setStroke(dp(1), cardStroke) }
         }
+        searchBox.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_search)
+            imageTintList = ColorStateList.valueOf(text2)
+        }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) })
+        val clearBtn = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            imageTintList = ColorStateList.valueOf(text2)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            visibility = View.GONE
+            contentDescription = "Clear search"
+        }
+        val field = EditText(this).apply {
+            hint = "Search widgets"
+            setHintTextColor(text2)
+            setTextColor(Palette.INK)
+            textSize = 15f
+            background = null
+            isSingleLine = true
+            setPadding(0, 0, 0, 0)
+        }
+        clearBtn.setOnClickListener { field.setText("") }
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: Editable?) {
+                val q = e?.toString().orEmpty().trim().lowercase()
+                clearBtn.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
+                populate(q)
+            }
+        })
+        searchBox.addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        searchBox.addView(clearBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        col.addView(searchBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(4) })
+        col.addView(listBox)
+        populate("")
+
         val scroll = ScrollView(this).apply {
             // Fades out at the edges instead of cutting things off.
             isVerticalFadingEdgeEnabled = true
             setFadingEdgeLength((32 * resources.displayMetrics.density).toInt())
+            isFillViewport = true
             setBackgroundColor(Color.BLACK)
             addView(col)
             setOnApplyWindowInsetsListener { v, insets ->
