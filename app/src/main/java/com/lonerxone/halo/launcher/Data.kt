@@ -66,7 +66,7 @@ object Steps : SensorEventListener {
 }
 
 /** Shared background worker for calendar and screen time queries. */
-private object DataIo {
+internal object DataIo {
     val exec: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
     val main = android.os.Handler(android.os.Looper.getMainLooper())
 }
